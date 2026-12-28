@@ -1,0 +1,10 @@
+/target/
+*.pcap
+*.pcapng
+*.cap
+*.sqlite*
+*.db
+.env
+.env.*
+*.key
+*.pem
