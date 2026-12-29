@@ -129,8 +129,21 @@ function paintChips(){
   })
  }
 }
+const foldedGroups=new WeakSet();
+function conditionCount(node){
+ if(node.child)return conditionCount(node.child);
+ return node.children?node.children.reduce((sum,n)=>sum+conditionCount(n),0):1
+}
 function setTree(t){
+ if(draftTree&&printNode(draftTree)===printNode(t||{children:[]}))return;
+ const folded=new Set();
+ function visit(n,fn){
+  if(n.child)return visit(n.child,fn);
+  if(n.children){fn(n);n.children.forEach(child=>visit(child,fn))}
+ }
+ if(draftTree)visit(draftTree,n=>{if(foldedGroups.has(n))folded.add(printNode(n))});
  draftTree=structuredClone(t?.children?t:{op:'and',children:t?[t]:[]});
+ if(folded.size)visit(draftTree,n=>{if(folded.has(printNode(n)))foldedGroups.add(n)});
  if(!$('builder').hidden)drawBuilder()
 }
 const fieldNames={
@@ -151,7 +164,7 @@ function fieldTitle(f){
  return fieldNames[f]||prefix.toUpperCase()+' · '+(fieldNames[key]||{src:'Источник',dst:'Назначение',addr:'Любой адрес'}[key]||key)
 }
 function drawBuilder(){
- const root=$('builder');root.replaceChildren();
+ const root=$('builder'),scroll=root.scrollTop;root.replaceChildren();
  function el(tag,cls,text){
   const node=document.createElement(tag);node.className=cls;if(text)node.textContent=text;return node
  }
@@ -209,13 +222,29 @@ function drawBuilder(){
  function groupView(g,path,controls){
   const box=el('section','qgroup');
   const head=el('div','qhead'),logic=el('div','qlogic');
-  head.append(el('strong','',path?'Группа '+path:'Показывать пакеты, где'));
+  const body=el('div','qbody'),foot=el('div','qfoot');
+  if(path){
+   const toggle=button('Группа '+path,()=>fold(!foldedGroups.has(g)));
+   toggle.className='qfold';
+   toggle.append(el('span','qcount',String(conditionCount(g))));
+   body.id='conditions-'+path;foot.id='actions-'+path;
+   toggle.setAttribute('aria-controls',body.id+' '+foot.id);
+   function fold(closed){
+    if(closed)foldedGroups.add(g);else foldedGroups.delete(g);
+    body.hidden=foot.hidden=closed;
+    box.classList.toggle('qclosed',closed);
+    toggle.setAttribute('aria-expanded',String(!closed));
+    toggle.title=(closed?'Развернуть':'Свернуть')+' группу '+path+' · условий '+conditionCount(g);
+    toggle.setAttribute('aria-label',toggle.title)
+   }
+   fold(foldedGroups.has(g));head.append(toggle)
+  }else head.append(el('strong','','Показывать пакеты, где'));
   for(const [op,title] of [['and','Все условия'],['or','Хотя бы одно']]){
    const b=button(title,()=>{g.op=op;update()});
    b.setAttribute('aria-pressed',String(g.op===op));logic.append(b)
   }
   head.append(logic);if(controls)head.append(controls);box.append(head);
-  const body=el('div','qbody');box.append(body);
+  box.append(body);
   if(!g.children.length){
    const start=el('div','qstart');
    start.append(el('span','','Начните с поля'));
@@ -242,14 +271,13 @@ function drawBuilder(){
    if(item.child)row.classList.add('qexcluded');
    body.append(row)
   });
-  const foot=el('div','qfoot');
   const condition=()=>({field:'protocol',op:'==',value:'TCP'});
   foot.append(button('+ Условие',()=>{g.children.push(condition());update()}));
   if(!path||path.split('.').length<8)foot.append(button('+ Группа',()=>{g.children.push({op:'or',children:[condition()]});update()}));
   box.append(foot);return box
  }
  function prune(g){g.children=g.children.filter(item=>{const n=item.child||item;if(!n.children)return true;prune(n);return n.children.length})}
- root.append(groupView(draftTree,''))
+ root.append(groupView(draftTree,''));root.scrollTop=scroll
 }
 function highlight(){
  const input=$('query'),line=$('syntax');
@@ -414,4 +442,4 @@ if(typeof document!=='undefined'){
  document.addEventListener('pointerdown',e=>{if(menu&&!menu.contains(e.target))menu.remove()});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu?.isConnected){menu.remove();e.preventDefault()}},true)
 }
-if(typeof module!=='undefined')module.exports={printNode,flowQuery,demoPcap};
+if(typeof module!=='undefined')module.exports={printNode,flowQuery,demoPcap,conditionCount};

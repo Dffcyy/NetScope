@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {printNode,flowQuery,demoPcap}=require('../src/bin/dashboard/filters.js');
+const {printNode,flowQuery,demoPcap,conditionCount}=require('../src/bin/dashboard/filters.js');
 const {sampleFrame}=require('../src/bin/dashboard/inspector.js');
 
 test('visual builder keeps nested boolean groups and quoted payloads',()=>{
@@ -11,6 +11,8 @@ test('visual builder keeps nested boolean groups and quoted payloads',()=>{
       {op:'not',child:{field:'payload',op:'contains',value:'"a && b"'}}
     ]}
   ]};
+  assert.equal(conditionCount(expr),3);
+  assert.equal(conditionCount(expr.children[1]),2);
   assert.equal(printNode(expr),'exists tcp && (port in [80,443] || !(payload contains "a && b"))');
 });
 
