@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {dissect,sampleFrame,previewText,dumpWindow}=require('../src/bin/dashboard/inspector.js');
+const {dissect,sampleFrame,previewText,dumpWindow,packetWindow}=require('../src/bin/dashboard/inspector.js');
 
 function sample(kind){
   const v6=kind==='ICMPV6';
@@ -83,4 +83,19 @@ test('scrolling across a large frame includes the last partial row and never ski
     assert.equal(end,length);
   }
   assert.equal(dumpWindow(0,16,0,500).end,0);
+});
+
+test('packet list scrolls past 100 and covers a full capture without gaps',()=>{
+  assert.deepEqual(packetWindow(0,0,500),{first:0,end:0});
+  assert.deepEqual(packetWindow(6,0,500),{first:0,end:6});
+  const middle=packetWindow(500,99*42,500);
+  assert.ok(middle.first<99&&middle.end>100);
+  const length=200000;
+  let previous=0;
+  for(let top=0;top<length*42;top+=500){
+    const {first,end}=packetWindow(length,top,500);
+    assert.ok(first<=previous&&end<=length&&end-first<=45);
+    previous=end;
+  }
+  assert.equal(previous,length);
 });

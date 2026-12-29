@@ -159,6 +159,12 @@ function previewText(bytes,layer,mode){
   ?Array.from(chunk,b=>hex(b)).join(' ')
   :Array.from(chunk,b=>b>=32&&b<=126?String.fromCharCode(b):'·').join('')
 }
+const packetHeight=42;
+function packetWindow(length,top,height){
+ const first=Math.max(0,Math.floor(top/packetHeight)-16);
+ const end=Math.min(length,Math.ceil((top+height)/packetHeight)+16);
+ return {first,end}
+}
 const rowHeight=25;
 function dumpWindow(length,cols,top,height){
  const rows=Math.ceil(length/cols);
@@ -317,9 +323,7 @@ function setupInspector(){
  panel.onclose=()=>{
   observer?.disconnect();version++;bytes=null;layers=null;field=null;panel.replaceChildren();
   if(!selected[index])return;
-  if(page!==Math.floor(index/100)){page=Math.floor(index/100);render()}
-  const tr=document.querySelector('[data-frame="'+selected[index].id+'"]');
-  if(tr){tr.focus({preventScroll:true});tr.scrollIntoView({block:'nearest'})}
+  focusPacket(index)
  };
  document.addEventListener('keydown',e=>{
   if(e.target.matches('tr[data-frame]')&&['Enter',' '].includes(e.key)){
@@ -329,4 +333,4 @@ function setupInspector(){
  return id=>{index=selected.findIndex(r=>r.id===id);if(index>=0)view()}
 }
 const openFrame=typeof document==="undefined"?null:setupInspector();
-if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewText,dumpWindow};
+if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewText,dumpWindow,packetWindow};
