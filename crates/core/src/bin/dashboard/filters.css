@@ -14,8 +14,6 @@
 #feedback{font-size:13px;padding:0 0 9px;overflow-wrap:anywhere;white-space:pre-wrap}
 .qline,#chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .qline{margin:6px 0}
-.qgroup .qgroup{border-left:2px solid #476480;padding-left:12px;flex:auto;min-width:190px}
-.qline input{flex:1 1 130px;min-width:0;font:13px Consolas,monospace}
 #chips button,#shelf button{overflow:hidden;display:block;text-overflow:ellipsis;max-width:min(460px,86vw)}
 #chips button,[aria-pressed=true],#build[aria-expanded=true]{background:#153231;color:#82efd9;border-color:#285a55}
 #chips button{font:12px Consolas,monospace;min-height:28px}
@@ -29,3 +27,46 @@
 #query::selection{background:#355785;color:#fff}
 .qfield{color:#82efd9}.qop{color:#bcabff}
 @media(forced-colors:active){#syntax{display:none}#editor #query{color:CanvasText}}
+#builder{padding:0;max-height:62vh;scrollbar-color:#476480 #141a23}
+.qgroup{--accent:#70dfc7;container-type:inline-size}
+.qhead,.qactions,.qlogic,.qfoot,.qstart,.qexclude{display:flex;align-items:center;gap:10px}
+.qhead,.qfoot,.qstart{flex-wrap:wrap}
+.qhead{padding:12px 16px;border-bottom:1px solid #293747;gap:14px}
+.qhead strong{font-weight:600}
+.qlogic{padding:3px;background:#0d131c;border-radius:8px;gap:2px}
+.qlogic button,.qfoot button,.qactions button{background:none;border-color:transparent;color:#a6b6cb;min-height:28px;font-size:12px}
+.qlogic button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,#131a23)}
+.qlogic button:hover,.qfoot button:hover,.qactions button:hover{background:#263548;color:white}
+.qbody{padding:14px 16px 4px}
+.qstart{color:#a6b6cb;padding:6px 0}
+.qstart button{background:#1b2736;color:#c4dbf8}
+.qcondition{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.45fr) auto;gap:9px;align-items:start}
+.qcondition select,.qvalue input{background:#101720;width:100%;min-width:0;height:36px}
+.qcondition select:disabled{opacity:1;color:#aebfd4;border-color:transparent;background:none}
+.qvalue small{display:block;margin:4px 2px 0}
+.qactions{margin-left:auto;gap:8px;min-height:36px;grid-column:4}
+.qactions button{font-size:20px;padding:0;width:30px}
+.qactions button:hover{background:#412734;color:#ffacb7}
+.qexclude{cursor:pointer;color:#aebccf;font-size:12px}
+.qexclude input{accent-color:#ffc083;margin:0}
+.qexcluded>.qactions .qexclude,.qexcluded>.qhead .qexclude{color:#ffc083}
+.qjoin{display:flex;align-items:center;gap:9px;margin:6px 0;color:var(--accent);font:600 11px/18px "Segoe UI",sans-serif}
+.qjoin:before,.qjoin:after{content:"";height:1px;background:#2c3949;width:14px}
+.qjoin:after{flex:1}
+.qgroup .qgroup{--accent:#99baff;border:1px solid #354969;border-left:3px solid var(--accent);border-radius:8px;background:#182233}
+.qgroup .qgroup .qgroup{--accent:#c5abfc;background:#1e2133}
+.qgroup .qgroup .qhead{padding:7px 12px;color:var(--accent)}
+.qfoot{padding:6px 8px 10px;gap:2px}
+.qfoot button:first-child{color:var(--accent)}
+@container (max-width:680px){
+ .qcondition{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .qcondition .qactions{grid-column:2}
+ .qbody{padding:10px 9px 3px}
+ .qhead{gap:7px;padding:9px}
+ .qhead .qactions{margin-left:0}
+}
+@container (max-width:390px){
+ .qcondition{display:flex;flex-direction:column;gap:6px}
+ .qvalue{width:100%}
+ .qcondition .qactions{min-height:26px;width:100%;justify-content:space-between}
+}

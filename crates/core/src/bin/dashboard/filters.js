@@ -133,54 +133,123 @@ function setTree(t){
  draftTree=structuredClone(t?.children?t:{op:'and',children:t?[t]:[]});
  if(!$('builder').hidden)drawBuilder()
 }
+const fieldNames={
+ protocol:'Протокол',port:'Любой порт',srcport:'Порт источника',dstport:'Порт назначения',
+ 'frame.number':'Номер кадра','frame.len':'Размер кадра, Б','frame.cap_len':'Сохранено, Б','frame.time':'Время Unix, с','frame.truncated':'Кадр усечён',
+ 'ip.src':'IP источника','ip.dst':'IP назначения','ip.addr':'Любой IP','ip.version':'Версия IP','ip.ttl':'TTL','ip.proto':'Протокол IP','ip.len':'Размер пакета, Б','ip.id':'Идентификатор','ip.hdr_len':'Заголовок, Б','ip.frag_offset':'Смещение фрагмента',
+ 'eth.src':'MAC источника','eth.dst':'MAC назначения','eth.addr':'Любой MAC','eth.type':'EtherType',
+ 'vlan.id':'Номер VLAN','vlan.priority':'Приоритет VLAN','ipv6.hlim':'Лимит переходов','ipv6.plen':'Длина данных','ipv6.next':'Следующий заголовок',
+ 'tcp.seq':'Номер последовательности','tcp.ack':'Подтверждение','tcp.window':'Окно TCP','tcp.flags':'Флаги TCP','udp.length':'Длина UDP',
+ 'icmp.type':'Тип ICMP','icmp.code':'Код ICMP','arp.opcode':'Операция ARP',
+ payload:'Текст нагрузки','payload.hex':'Байты нагрузки','payload.len':'Размер нагрузки, Б'
+};
+const opNames={'==':'равно','!=':'не равно','>':'больше','<':'меньше','>=':'не меньше','<=':'не больше',in:'в списке / сети',between:'в диапазоне',exists:'присутствует',contains:'содержит',matches:'по регулярному выражению'};
+function fieldTitle(f){
+ const [prefix,key,flag]=f.split('.');
+ if(flag)return prefix.toUpperCase()+' · флаг '+flag.toUpperCase();
+ if(!key)return fieldNames[f]||prefix.toUpperCase();
+ return fieldNames[f]||prefix.toUpperCase()+' · '+(fieldNames[key]||{src:'Источник',dst:'Назначение',addr:'Любой адрес'}[key]||key)
+}
 function drawBuilder(){
  const root=$('builder');root.replaceChildren();
- function select(values,current,change,label){
-  const el=document.createElement('select');el.setAttribute('aria-label',label);
-  for(const [v,l] of Object.entries(values))el.add(new Option(l,v,false,current===v));
-  el.onchange=()=>{change(el.value);update(true)};return el
+ function el(tag,cls,text){
+  const node=document.createElement(tag);node.className=cls;if(text)node.textContent=text;return node
  }
- function update(redraw){
+ function update(redraw=true){
   $('query').value=printNode(draftTree);editQuery(true);if(redraw)drawBuilder()
  }
- function groupView(g,depth){
-  const box=document.createElement('div');box.className='qgroup';
-  const actions=document.createElement('div');actions.className='qline';
-  const condition=()=>({field:'protocol',op:'==',value:'TCP'});
-  actions.append(select({and:'И · все условия',or:'ИЛИ · любое'},g.op,x=>g.op=x,'Логика группы'),
-   button('+ Условие',()=>{g.children.push(condition());update(true)}));
-  if(depth<8)actions.append(button('+ Группа',()=>{g.children.push({op:'or',children:[condition()]});update(true)}));
-  box.append(actions);
+ function fieldPicker(n,kind){
+  const pick=el('select','qfieldpick');pick.setAttribute('aria-label','Поле');pick.title=n.field;
+  const common=['protocol','ip.src','ip.dst','ip.addr','port','srcport','dstport','frame.len','payload'];
+  const sections=new Map();
+  for(const key of [...new Set([...common,...fields])]){
+   const section=common.includes(key)?'Основные':groups[3].includes(key)?'Наличие слоя':({frame:'Кадр',eth:'Ethernet',payload:'Полезная нагрузка'})[key.split('.')[0]]||key.split('.')[0].toUpperCase();
+   if(!sections.has(section)){
+    const group=document.createElement('optgroup');group.label=section;pick.append(group);sections.set(section,group)
+   }
+   sections.get(section).append(new Option(fieldTitle(key),key,false,key===n.field))
+  }
+  pick.onchange=()=>{
+   const key=pick.value,type=groups.findIndex(a=>a.includes(key));
+   if(type!==kind||type===2){
+    n.op=type===3?'exists':key==='payload'||key==='payload.hex'?'contains':'==';
+    n.value=['0','192.168.1.1',key==='protocol'?'TCP':'""',''][type]
+   }
+   n.field=key;update()
+  };
+  return pick
+ }
+ function conditionView(n){
+  const row=el('div','qcondition'),kind=groups.findIndex(list=>list.includes(n.field));
+  const ops=kind===3?['exists']:['==','!=','in','exists',...(kind===0?['>','>=','<','<=','between']:kind===2?['contains','matches']:[])];
+  const op=el('select','qoperator');op.setAttribute('aria-label','Сравнение');
+  for(const key of ops)op.add(new Option(key==='in'&&kind!==1?'в списке':opNames[key],key,false,n.op===key));
+  op.onchange=()=>{
+   const x=op.value;
+   if(n.op==='in'&&n.value.startsWith('['))n.value=n.value.slice(1,-1).split(',')[0];
+   if(n.op==='between')n.value=n.value.split('..')[0];
+   if(!n.value)n.value=['0','192.168.1.1',n.field==='protocol'?'TCP':'""'][kind];
+   if(x==='in')n.value='['+n.value+']';
+   if(x==='between')n.value='0..1500';
+   n.op=x;update()
+  };
+  row.append(fieldPicker(n,kind),op);
+  if(n.op==='exists'){op.disabled=kind===3;return row}
+  const value=el('div','qvalue'),input=el('input','');
+  input.setAttribute('aria-label','Значение');input.value=n.value;
+  input.oninput=()=>{n.value=input.value;update(false)};
+  value.append(input);
+  const hint=n.op==='in'?(kind===1?'[192.168.1.1, 10.0.0.2] или 192.168.1.0/24':'Список в квадратных скобках, например [80, 443]'):
+   n.op==='between'?'От и до включительно, например 100..1500':
+   n.field==='payload.hex'?'Например "4e 65 74"':n.field==='payload'?'Текст в кавычках, например "NetScope"':
+   n.field.includes('.flags.')||n.field==='frame.truncated'?'1 — да, 0 — нет':'';
+  if(hint)value.append(el('small','',hint));
+  row.append(value);return row
+ }
+ function groupView(g,path,controls){
+  const box=el('section','qgroup');
+  const head=el('div','qhead'),logic=el('div','qlogic');
+  head.append(el('strong','',path?'Группа '+path:'Показывать пакеты, где'));
+  for(const [op,title] of [['and','Все условия'],['or','Хотя бы одно']]){
+   const b=button(title,()=>{g.op=op;update()});
+   b.setAttribute('aria-pressed',String(g.op===op));logic.append(b)
+  }
+  head.append(logic);if(controls)head.append(controls);box.append(head);
+  const body=el('div','qbody');box.append(body);
+  if(!g.children.length){
+   const start=el('div','qstart');
+   start.append(el('span','','Начните с поля'));
+   for(const [field,value] of [['protocol','TCP'],['ip.src','192.168.1.1'],['port','443'],['frame.len','1000']]){
+    start.append(button(fieldTitle(field),()=>{g.children.push({field,op:field==='frame.len'?'>':'==',value});update()}))
+   }
+   body.append(start)
+  }
+  let subgroup=0;
   g.children.forEach((item,i)=>{
    while(item.child?.child){item=item.child.child;g.children[i]=item}
-   const n=item.child||item,row=document.createElement('div');row.className='qline';
-   const neg=button('НЕ',()=>{g.children[i]=item.child?n:{op:'not',child:n};update(true)},'Отрицание');
-   neg.setAttribute('aria-pressed',String(!!item.child));row.append(neg);
-   if(n.children)row.append(groupView(n,depth+1));
-   else{
-    const kind=groups.findIndex(list=>list.includes(n.field));
-    const ops=kind===3?['exists']:['==','!=','in','exists',...(kind===0?['>','>=','<','<=','between']:kind===2?['contains','matches']:[])];
-    row.append(select(Object.fromEntries(fields.map(f=>[f,f])),n.field,x=>{
-     n.field=x;const type=groups.findIndex(a=>a.includes(x));
-     n.op=type===3?'exists':'==';n.value=['0','192.168.1.1',x==='protocol'?'TCP':'""',''][type]
-    },'Поле'),select(Object.fromEntries(ops.map(o=>[o,o])),n.op,x=>{
-     n.op=x;if(x!=='in'&&n.value.startsWith('['))n.value=n.value.slice(1,-1).split(',')[0];
-     if(x!=='between'&&kind===0)n.value=n.value.split('..')[0];
-     if(!n.value)n.value=['0','192.168.1.1','TCP'][kind];
-     if(x==='in')n.value='['+n.value+']';if(x==='between')n.value='0..1500'
-    },'Оператор'));
-    if(n.op!=='exists'){
-     const v=document.createElement('input');v.value=n.value;v.placeholder='Значение';v.setAttribute('aria-label','Значение');
-     v.oninput=()=>{n.value=v.value;update(false)};row.append(v)
-    }
-   }
-   row.append(button('×',()=>{g.children.splice(i,1);prune(draftTree);update(true)},'Удалить условие'));box.append(row)
+   const n=item.child||item;
+   if(i)body.append(el('div','qjoin',g.op==='and'?'И':'ИЛИ'));
+   const actions=el('div','qactions'),label=el('label','qexclude'),check=el('input','');
+   check.type='checkbox';check.checked=!!item.child;
+   check.onchange=()=>{g.children[i]=item.child?n:{op:'not',child:n};update()};
+   label.append(check,'Исключить');
+   const title=n.children?'Удалить группу':'Удалить условие';
+   const remove=button('×',()=>{g.children.splice(i,1);prune(draftTree);update()},title);
+   remove.setAttribute('aria-label',title);
+   actions.append(label,remove);
+   const row=n.children?groupView(n,(path?path+'.':'')+(++subgroup),actions):conditionView(n);
+   if(!n.children)row.append(actions);
+   if(item.child)row.classList.add('qexcluded');
+   body.append(row)
   });
-  return box
+  const foot=el('div','qfoot');
+  const condition=()=>({field:'protocol',op:'==',value:'TCP'});
+  foot.append(button('+ Условие',()=>{g.children.push(condition());update()}));
+  if(!path||path.split('.').length<8)foot.append(button('+ Группа',()=>{g.children.push({op:'or',children:[condition()]});update()}));
+  box.append(foot);return box
  }
  function prune(g){g.children=g.children.filter(item=>{const n=item.child||item;if(!n.children)return true;prune(n);return n.children.length})}
- root.append(groupView(draftTree,0));
- const hint=document.createElement('small');hint.textContent='Список [80, 443]  ·  Сеть 192.168.1.0/24  ·  Диапазон 100..1500  ·  Текст "NetScope demo"  ·  Время в секундах Unix';root.append(hint)
+ root.append(groupView(draftTree,''))
 }
 function highlight(){
  const input=$('query'),line=$('syntax');
