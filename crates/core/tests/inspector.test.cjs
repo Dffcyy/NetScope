@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {dissect,sampleFrame,previewText}=require('../src/bin/dashboard/inspector.js');
+const {dissect,sampleFrame,previewText,dumpWindow}=require('../src/bin/dashboard/inspector.js');
 
 function sample(kind){
   const v6=kind==='ICMPV6';
@@ -65,4 +65,22 @@ test('one continuous payload includes all bytes beyond the former page boundarie
   const layer={start:12,end:1548};
   assert.equal(previewText(data,layer,'ASCII'),'·'.repeat(1533)+'<·>');
   assert.equal(previewText(data,layer,'HEX'),'FF '.repeat(1533)+'3C 00 3E');
+});
+
+test('scrolling across a large frame includes the last partial row and never skips bytes',()=>{
+  const length=1048573;
+  for(const cols of [8,16]){
+    const first=dumpWindow(length,cols,0,500);
+    assert.equal(first.start,0);
+    assert.equal(first.height,Math.ceil(length/cols)*25);
+    let end=0;
+    for(let top=0;top<first.height;top+=500){
+      const window=dumpWindow(length,cols,top,500);
+      assert.ok(window.start<=end && window.end<=length);
+      assert.ok(window.end-window.start<=cols*44);
+      end=window.end;
+    }
+    assert.equal(end,length);
+  }
+  assert.equal(dumpWindow(0,16,0,500).end,0);
 });

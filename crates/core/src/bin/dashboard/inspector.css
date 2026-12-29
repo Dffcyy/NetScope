@@ -2,7 +2,7 @@
 #packets tbody tr:focus,#packets tbody tr:hover{background:#193338;outline:1px solid #42ddbc66;outline-offset:-1px}
 #packets tbody td:last-child:after{content:"›";margin-left:14px;color:var(--mint);font-size:16px}
 #inspect{width:min(1200px,96vw);max-width:96vw;padding:0;max-height:94vh;overflow:auto}
-.insTop{padding:16px 20px 8px}.insTop button,.byteFooter button{min-height:29px;padding:0 9px}
+.insTop{padding:16px 20px 8px}.insTop button{min-height:29px;padding:0 9px}
 .insMeta{font-size:13px;color:#afbed1;padding:2px 20px 15px}
 #inspect strong{display:block;color:#ffbe72;font-weight:500;padding:6px 12px}
 .insGrid{display:grid;grid-template-columns:minmax(290px,1fr) minmax(600px,1.65fr);height:min(68vh,660px);border-top:1px solid var(--line)}
@@ -14,11 +14,11 @@
 #layers [data-part]:hover{background:#263545}
 #layers .picked{color:var(--mint);background:#163b39}
 .byteSide{display:flex;flex-direction:column;min-width:0;min-height:0;background:#0f141d}
-.byteTitle,.byteFooter{padding:12px 16px;font-weight:600;border-bottom:1px solid var(--line)}
+.byteTitle{padding:12px 16px;font-weight:600;border-bottom:1px solid var(--line)}
 .byteTitle span{color:#647189}.byteTitle small{margin-left:12px;color:var(--mint);font-weight:400}
-.byteFooter{border-top:1px solid var(--line);border-bottom:0}
-#dump{padding:12px;position:relative;font:13px/1.94 Consolas,monospace;white-space:pre}
-.byteLine{display:flex;gap:1.6ch;width:max-content;align-items:center}
+#dumpSpace{position:relative} #dumpRows{position:absolute;left:0}
+#dump{min-height:0;scrollbar-color:#529b91 #18252e;scrollbar-width:auto;scrollbar-gutter:stable;overflow-anchor:none;padding:12px;position:relative;font:13px/1.94 Consolas,monospace;white-space:pre}
+.byteLine{height:25px;display:flex;gap:1.6ch;width:max-content;align-items:center}
 .byteLine em{font-style:normal;color:#70819a;min-width:5ch}
 .byteLine span{cursor:pointer;display:inline-block;text-align:center;min-width:1ch;color:#a4b9d1}
 .byteLine div:first-of-type span{width:3ch;color:#d4deed}
@@ -30,7 +30,7 @@
  .byteSide{height:39vh;flex:none}
  .insTop{padding:12px 10px 5px;gap:5px}.insTop h2{font-size:16px}
  .insMeta{padding:5px 12px 10px;font-size:12px}
- .byteTitle,.byteFooter{padding:7px 10px}
+ .byteTitle{padding:7px 10px}
  #dump{font-size:12px;padding:8px}
 }
 @media(max-width:480px){.byteTitle small{display:block;margin-left:0}#dump{font-size:clamp(10px,2.7vw,12px)}.insTop button{padding:0 6px}}

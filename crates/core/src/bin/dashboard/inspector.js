@@ -159,18 +159,32 @@ function previewText(bytes,layer,mode){
   ?Array.from(chunk,b=>hex(b)).join(' ')
   :Array.from(chunk,b=>b>=32&&b<=126?String.fromCharCode(b):'·').join('')
 }
+const rowHeight=25;
+function dumpWindow(length,cols,top,height){
+ const rows=Math.ceil(length/cols);
+ // Keep a small buffer on both sides of the viewport, even for 1 MiB frames.
+ const first=Math.max(0,Math.floor(top/rowHeight)-12);
+ const last=Math.min(rows,Math.ceil((top+height)/rowHeight)+12);
+ return {start:first*cols,end:Math.min(length,last*cols),y:first*rowHeight,height:rows*rowHeight}
+}
 function setupInspector(){
  const panel=$('inspect');
- let index=0,version=0,bytes,layers,field,pageStart=0,cols=16;
- const lines=32;
+ let index=0,version=0,bytes,layers,field,cols=16,observer;
+
  const close=()=>panel.close();
  const showOffset=o=>hex(o,4);
- function showBytes(offset){
-  cols=panel.clientWidth<760?8:16;
-  const span=lines*cols;
-  pageStart=Math.floor(Math.min(offset,Math.max(0,bytes.length-1))/span)*span;
-  let html='',end=Math.min(bytes.length,pageStart+span);
-  for(let i=pageStart;i<end;i+=cols){
+ function paintDump(){
+  const dump=$('dump'),space=$('dumpSpace'),rows=$('dumpRows');
+  if(!bytes||!dump)return;
+  const viewport=dumpWindow(bytes.length,cols,dump.scrollTop,dump.clientHeight);
+  space.style.height=viewport.height+'px';
+  rows.style.top=viewport.y+'px';
+  const key=[cols,viewport.start,viewport.end,field.start,field.end].join(':');
+  if(rows.dataset.window===key)return;
+  rows.dataset.window=key;
+  let html='';
+  const end=viewport.end;
+  for(let i=viewport.start;i<end;i+=cols){
    let digits='',ascii='';
    for(let j=i;j<Math.min(i+cols,end);j++){
     const c=bytes[j],mark=j>=field.start&&j<field.end?' class="marked"':'';
@@ -179,11 +193,19 @@ function setupInspector(){
    }
    html+='<div class="byteLine"><em>'+showOffset(i)+'</em><div style="width:'+cols*3+'ch">'+digits+'</div><div>'+ascii+'</div></div>'
   }
-  $('dump').innerHTML=html||'Байты отсутствуют';
-  $('bytePage').textContent=bytes.length?(pageStart+1)+'–'+end+' из '+bytes.length:'0 Б';
-  $('byteBack').disabled=!pageStart;$('byteNext').disabled=end>=bytes.length;
-  $('byteBack').onclick=()=>showBytes(pageStart-span);
-  $('byteNext').onclick=()=>showBytes(end)
+  rows.innerHTML=html||'Байты отсутствуют'
+ }
+ function scrollToByte(offset,context=0){
+  $('dump').scrollTop=Math.max(0,Math.floor(offset/cols)-context)*rowHeight;
+  paintDump()
+ }
+ function fitDump(){
+  const dump=$('dump');
+  if(!dump)return;
+  const offset=Math.floor(dump.scrollTop/rowHeight)*cols;
+  cols=dump.clientWidth<600?8:16;
+  paintDump();
+  scrollToByte(offset)
  }
  function choose(l,f,scroll=true){
   field=f===undefined?layers[l]:layers[l].fields[f];
@@ -191,9 +213,7 @@ function setupInspector(){
   for(const n of $('layers').querySelectorAll('[data-part]'))n.classList.toggle('picked',n===el);
   if(f!==undefined)el.closest('details').open=true;
   $('selection').textContent=field.name+' · '+field.start+'–'+(field.end-1)+' · '+(field.end-field.start)+' Б';
-  showBytes(field.start);
-  const target=$('dump').querySelector('.marked');
-  if(target)$('dump').scrollTop=target.offsetTop-38;
+  if(scroll)paintDump();else scrollToByte(field.start,1);
   if(scroll)el.scrollIntoView({block:'nearest'})
  }
  function attachPreview(details,i){
@@ -238,9 +258,7 @@ function setupInspector(){
    if(!details.open||field!==layer||!width)return;
    const last=preview.scrollTop>0&&preview.scrollHeight-preview.clientHeight-preview.scrollTop<=1;
    const offset=last?layer.end-1:layer.start+Math.floor(preview.scrollTop/20)*width;
-   if(offset<pageStart||offset>=pageStart+lines*cols)showBytes(offset);
-   const target=$('dump').querySelector('[data-byte="'+offset+'"]');
-   if(target)$('dump').scrollTop=target.offsetTop-12
+   scrollToByte(offset)
   }
  }
  function draw(r){
@@ -256,7 +274,7 @@ function setupInspector(){
       ${l.fields.map((f,j)=>`<button data-part="${i}:${j}"><span>${f.name}</span><b>${esc(f.value)}</b></button>`).join('')}
       ${l.note?'<strong>'+l.note+'</strong>':''}</details>`).join('')}</div>
     <div class="byteSide"><div class="byteTitle">HEX <span> / </span> ASCII <small id="selection"></small></div>
-    <div id="dump" class="scroll"></div><div class="byteFooter row"><small id="bytePage"></small><button class="push" id="byteBack" aria-label="Предыдущие байты">←</button><button id="byteNext" aria-label="Следующие байты">→</button></div></div></div>`;
+    <div id="dump" class="scroll" tabindex="0" aria-label="Байты кадра в HEX и ASCII"><div id="dumpSpace"><div id="dumpRows"></div></div></div></div></div>`;
   $('layers').querySelectorAll('details').forEach(attachPreview);
   $('exitFrame').onclick=close;
   $('earlier').onclick=()=>move(-1);$('later').onclick=()=>move(1);
@@ -271,12 +289,16 @@ function setupInspector(){
    const l=layers.findIndex(inside);
    if(l<0)return;
    const f=layers[l].fields.findIndex(inside);
-   if(f<0&&layers[l].end-layers[l].start>lines*cols){
-    choose(l);showBytes(n)
-   }else choose(l,f<0?undefined:f)
+   choose(l,f<0?undefined:f)
   };
+  observer?.disconnect();
+  field={start:0,end:0};
+  fitDump();
+  $('dump').onscroll=paintDump;
+  observer=new ResizeObserver(fitDump);
+  observer.observe($('dump'));
   if(bytes.length)choose(0,undefined,false);
-  else{field={start:0,end:0};showBytes(0)}
+
  }
  async function view(){
   const r=selected[index],id=++version;
@@ -293,7 +315,7 @@ function setupInspector(){
   if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();move(e.key==='ArrowRight'?1:-1)}
  };
  panel.onclose=()=>{
-  version++;bytes=null;layers=null;field=null;panel.replaceChildren();
+  observer?.disconnect();version++;bytes=null;layers=null;field=null;panel.replaceChildren();
   if(!selected[index])return;
   if(page!==Math.floor(index/100)){page=Math.floor(index/100);render()}
   const tr=document.querySelector('[data-frame="'+selected[index].id+'"]');
@@ -307,4 +329,4 @@ function setupInspector(){
  return id=>{index=selected.findIndex(r=>r.id===id);if(index>=0)view()}
 }
 const openFrame=typeof document==="undefined"?null:setupInspector();
-if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewText};
+if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewText,dumpWindow};
