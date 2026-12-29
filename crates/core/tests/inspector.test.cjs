@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {dissect,sampleFrame,previewPage}=require('../src/bin/dashboard/inspector.js');
+const {dissect,sampleFrame,previewText}=require('../src/bin/dashboard/inspector.js');
 
 function sample(kind){
   const v6=kind==='ICMPV6';
@@ -54,16 +54,15 @@ test('TCP and UDP previews start at the payload and stop at the captured end',()
     const data=sample(kind).slice(0,start+5);
     const layer=dissect(data).at(-1);
     assert.equal(layer.name,'Полезная нагрузка');
-    assert.deepEqual(previewPage(data,layer,0,'ASCII'),{start,end:start+5,text:'NetSc'});
-    assert.equal(previewPage(data,layer,0,'HEX').text,'4E 65 74 53 63');
+    assert.equal(previewText(data,layer,'ASCII'),'NetSc');
+    assert.equal(previewText(data,layer,'HEX'),'4E 65 74 53 63');
   }
 });
 
-test('preview pages cover binary data exactly once without padding bytes',()=>{
-  const data=new Uint8Array(146).fill(255);
-  data.set([60,0,62],140);
-  const layer={start:12,end:143};
-  assert.equal(previewPage(data,layer,0,'ASCII').text.length,128);
-  assert.deepEqual(previewPage(data,layer,1,'ASCII'),{start:140,end:143,text:'<·>'});
-  assert.equal(previewPage(data,layer,1,'HEX').text,'3C 00 3E');
+test('one continuous payload includes all bytes beyond the former page boundaries',()=>{
+  const data=new Uint8Array(1550).fill(255);
+  data.set([60,0,62],1545);
+  const layer={start:12,end:1548};
+  assert.equal(previewText(data,layer,'ASCII'),'·'.repeat(1533)+'<·>');
+  assert.equal(previewText(data,layer,'HEX'),'FF '.repeat(1533)+'3C 00 3E');
 });

@@ -153,16 +153,12 @@ function sampleFrame(r){
  return b
 }
 
-const previewSize=128;
-function previewPage(bytes,layer,page,mode){
- const start=layer.start+page*previewSize,end=Math.min(layer.end,start+previewSize);
- const chunk=bytes.subarray(start,end);
- const text=mode==='HEX'
+function previewText(bytes,layer,mode){
+ const chunk=bytes.subarray(layer.start,layer.end);
+ return mode==='HEX'
   ?Array.from(chunk,b=>hex(b)).join(' ')
-  :Array.from(chunk,b=>b>=32&&b<=126?String.fromCharCode(b):'·').join('');
- return {start,end,text}
+  :Array.from(chunk,b=>b>=32&&b<=126?String.fromCharCode(b):'·').join('')
 }
-
 function setupInspector(){
  const panel=$('inspect');
  let index=0,version=0,bytes,layers,field,pageStart=0,cols=16;
@@ -205,38 +201,47 @@ function setupInspector(){
   if(layer.fields.length||layer.end<=layer.start)return;
   const box=document.createElement('div');
   box.className='payload';
-  box.innerHTML='<div class="row"><small></small><button>ASCII</button><button>HEX</button></div><pre></pre><div class="row"><button aria-label="Предыдущая часть">←</button><small></small><button aria-label="Следующая часть">→</button></div>';
+  box.innerHTML='<div class="row"><small></small><button>ASCII</button><button>HEX</button></div><pre tabindex="0"></pre>';
   details.append(box);
-  const [ascii,raw,back,next]=box.querySelectorAll('button');
-  const [range,counter]=box.querySelectorAll('small');
-  const pages=Math.ceil((layer.end-layer.start)/previewSize);
-  let page=0,mode='ASCII';
-  function update(){
-   const part=previewPage(bytes,layer,page,mode);
-   range.textContent='Байты '+part.start+'–'+(part.end-1);
-   box.querySelector('pre').textContent=part.text;
+  const [ascii,raw]=box.querySelectorAll('button');
+  const preview=box.querySelector('pre');
+  preview.setAttribute('aria-label',layer.name);
+  box.querySelector('small').textContent='Байты '+layer.start+'–'+(layer.end-1);
+  let mode='',width=0;
+  function update(next){
+   if(next===mode)return;
+   const top=mode?Math.floor(preview.scrollTop/20)*width:0;
+   const bottom=preview.scrollTop>0&&preview.scrollHeight-preview.clientHeight-preview.scrollTop<=1;
+   mode=next;
    ascii.setAttribute('aria-pressed',mode==='ASCII');
    raw.setAttribute('aria-pressed',mode==='HEX');
-   counter.parentElement.hidden=pages===1;
-   counter.textContent=(page+1)+' / '+pages;
-   back.disabled=page===0;next.disabled=page+1===pages
+   const ruler=document.createElement('span');
+   ruler.textContent='0000000000';
+   preview.replaceChildren(ruler);
+   const charWidth=ruler.getBoundingClientRect().width/10;
+   width=Math.max(1,Math.floor((preview.clientWidth-21)/charWidth/(mode==='HEX'?3:1)));
+   const text=previewText(bytes,layer,mode);
+   const stride=width*(mode==='HEX'?3:1),rows=[];
+   for(let j=0;j<text.length;j+=stride)rows.push(text.slice(j,j+stride-(mode==='HEX'?1:0)));
+   preview.textContent=rows.join('\n');
+   preview.scrollTop=bottom?preview.scrollHeight:Math.floor(top/width)*20
   }
   function reveal(){
    const container=$('layers');
    const rect=details.getBoundingClientRect(),bounds=container.getBoundingClientRect();
    if(rect.bottom>bounds.bottom)container.scrollTop+=Math.min(rect.top-bounds.top,rect.bottom-bounds.bottom+8)
   }
-  ascii.onclick=()=>{mode='ASCII';update()};
-  raw.onclick=()=>{mode='HEX';update();reveal()};
-  function go(delta){
-   page+=delta;update();choose(i,undefined,false);
-   const offset=layer.start+page*previewSize;
-   showBytes(offset);
-   $('dump').scrollTop=$('dump').querySelector('[data-byte="'+offset+'"]').offsetTop-12
+  ascii.onclick=()=>update('ASCII');
+  raw.onclick=()=>{update('HEX');reveal()};
+  details.ontoggle=()=>{if(details.open&&details.isConnected){update(mode||'ASCII');reveal()}};
+  preview.onscroll=()=>{
+   if(!details.open||field!==layer||!width)return;
+   const last=preview.scrollTop>0&&preview.scrollHeight-preview.clientHeight-preview.scrollTop<=1;
+   const offset=last?layer.end-1:layer.start+Math.floor(preview.scrollTop/20)*width;
+   if(offset<pageStart||offset>=pageStart+lines*cols)showBytes(offset);
+   const target=$('dump').querySelector('[data-byte="'+offset+'"]');
+   if(target)$('dump').scrollTop=target.offsetTop-12
   }
-  back.onclick=()=>go(-1);next.onclick=()=>go(1);
-  details.ontoggle=()=>{if(details.open){update();reveal()}};
-  update()
  }
  function draw(r){
   const sec=r[10]??Math.floor(r[0]),nanos=r[9]??Math.floor((r[0]-sec)*1e9);
@@ -302,4 +307,4 @@ function setupInspector(){
  return id=>{index=selected.findIndex(r=>r.id===id);if(index>=0)view()}
 }
 const openFrame=typeof document==="undefined"?null:setupInspector();
-if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewPage};
+if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewText};
