@@ -153,6 +153,16 @@ function sampleFrame(r){
  return b
 }
 
+const previewSize=128;
+function previewPage(bytes,layer,page,mode){
+ const start=layer.start+page*previewSize,end=Math.min(layer.end,start+previewSize);
+ const chunk=bytes.subarray(start,end);
+ const text=mode==='HEX'
+  ?Array.from(chunk,b=>hex(b)).join(' ')
+  :Array.from(chunk,b=>b>=32&&b<=126?String.fromCharCode(b):'·').join('');
+ return {start,end,text}
+}
+
 function setupInspector(){
  const panel=$('inspect');
  let index=0,version=0,bytes,layers,field,pageStart=0,cols=16;
@@ -190,6 +200,44 @@ function setupInspector(){
   if(target)$('dump').scrollTop=target.offsetTop-38;
   if(scroll)el.scrollIntoView({block:'nearest'})
  }
+ function attachPreview(details,i){
+  const layer=layers[i];
+  if(layer.fields.length||layer.end<=layer.start)return;
+  const box=document.createElement('div');
+  box.className='payload';
+  box.innerHTML='<div class="row"><small></small><button>ASCII</button><button>HEX</button></div><pre></pre><div class="row"><button aria-label="Предыдущая часть">←</button><small></small><button aria-label="Следующая часть">→</button></div>';
+  details.append(box);
+  const [ascii,raw,back,next]=box.querySelectorAll('button');
+  const [range,counter]=box.querySelectorAll('small');
+  const pages=Math.ceil((layer.end-layer.start)/previewSize);
+  let page=0,mode='ASCII';
+  function update(){
+   const part=previewPage(bytes,layer,page,mode);
+   range.textContent='Байты '+part.start+'–'+(part.end-1);
+   box.querySelector('pre').textContent=part.text;
+   ascii.setAttribute('aria-pressed',mode==='ASCII');
+   raw.setAttribute('aria-pressed',mode==='HEX');
+   counter.parentElement.hidden=pages===1;
+   counter.textContent=(page+1)+' / '+pages;
+   back.disabled=page===0;next.disabled=page+1===pages
+  }
+  function reveal(){
+   const container=$('layers');
+   const rect=details.getBoundingClientRect(),bounds=container.getBoundingClientRect();
+   if(rect.bottom>bounds.bottom)container.scrollTop+=Math.min(rect.top-bounds.top,rect.bottom-bounds.bottom+8)
+  }
+  ascii.onclick=()=>{mode='ASCII';update()};
+  raw.onclick=()=>{mode='HEX';update();reveal()};
+  function go(delta){
+   page+=delta;update();choose(i,undefined,false);
+   const offset=layer.start+page*previewSize;
+   showBytes(offset);
+   $('dump').scrollTop=$('dump').querySelector('[data-byte="'+offset+'"]').offsetTop-12
+  }
+  back.onclick=()=>go(-1);next.onclick=()=>go(1);
+  details.ontoggle=()=>{if(details.open){update();reveal()}};
+  update()
+ }
  function draw(r){
   const sec=r[10]??Math.floor(r[0]),nanos=r[9]??Math.floor((r[0]-sec)*1e9);
   const date=new Date(sec*1000).toISOString().slice(0,19).replace('T',' ')+'.'+String(nanos).padStart(9,'0');
@@ -204,6 +252,7 @@ function setupInspector(){
       ${l.note?'<strong>'+l.note+'</strong>':''}</details>`).join('')}</div>
     <div class="byteSide"><div class="byteTitle">HEX <span> / </span> ASCII <small id="selection"></small></div>
     <div id="dump" class="scroll"></div><div class="byteFooter row"><small id="bytePage"></small><button class="push" id="byteBack" aria-label="Предыдущие байты">←</button><button id="byteNext" aria-label="Следующие байты">→</button></div></div></div>`;
+  $('layers').querySelectorAll('details').forEach(attachPreview);
   $('exitFrame').onclick=close;
   $('earlier').onclick=()=>move(-1);$('later').onclick=()=>move(1);
   $('layers').onclick=e=>{
@@ -253,4 +302,4 @@ function setupInspector(){
  return id=>{index=selected.findIndex(r=>r.id===id);if(index>=0)view()}
 }
 const openFrame=typeof document==="undefined"?null:setupInspector();
-if(typeof module!=="undefined")module.exports={dissect,sampleFrame};
+if(typeof module!=="undefined")module.exports={dissect,sampleFrame,previewPage};

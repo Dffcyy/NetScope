@@ -34,3 +34,10 @@
  #dump{font-size:12px;padding:8px}
 }
 @media(max-width:480px){.byteTitle small{display:block;margin-left:0}#dump{font-size:clamp(10px,2.7vw,12px)}.insTop button{padding:0 6px}}
+#layers .payload{padding:7px 8px 10px}
+#layers .payload button{width:auto;min-height:26px;padding:3px 8px;border:1px solid var(--line);justify-content:center}
+#layers .payload button[aria-pressed=true]{color:var(--mint);background:#163b39;border-color:#24665c}
+#layers .payload button:hover{border-color:var(--mint)}
+.payload .row{gap:5px;justify-content:space-between}
+.payload .row:first-child small{margin-right:auto}
+.payload pre{padding:10px;margin:8px 0;background:#0f141d;border:1px solid var(--line);border-radius:6px;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace;color:#d4deed}
