@@ -271,6 +271,12 @@ function setupInspector(){
   const sec=r[10]??Math.floor(r[0]),nanos=r[9]??Math.floor((r[0]-sec)*1e9);
   const date=new Date(sec*1000).toISOString().slice(0,19).replace('T',' ')+'.'+String(nanos).padStart(9,'0');
   layers=dissect(bytes);
+  panel.oncontextmenu=e=>{
+   const part=e.target.closest('[data-part]');
+   if(!part)return;
+   const [i,j]=part.dataset.part.split(':').map(Number);
+   inspectMenu(e,layers[i],j,bytes,r)
+  };
   panel.innerHTML=`<div class="insTop row"><h2 id="insTitle">Кадр №${r.id}</h2><span class="badge" style="color:${color(r[1])}">${r[1]}</span>
     <button class="push" id="earlier" aria-label="Предыдущий кадр" ${index?'':'disabled'}>←</button><button id="later" aria-label="Следующий кадр" ${index+1<selected.length?'':'disabled'}>→</button><button class="plain" id="exitFrame" aria-label="Закрыть">✕</button></div>
     <div class="insMeta">${captureFile?'PCAP · смещение '+r[8]:'Демо · синтетический кадр'} &nbsp; · &nbsp; ${date} UTC &nbsp; · &nbsp; ${r[7]} из ${r[6]} Б
@@ -321,7 +327,7 @@ function setupInspector(){
   if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();move(e.key==='ArrowRight'?1:-1)}
  };
  panel.onclose=()=>{
-  observer?.disconnect();version++;bytes=null;layers=null;field=null;panel.replaceChildren();
+  observer?.disconnect();panel.oncontextmenu=null;version++;bytes=null;layers=null;field=null;panel.replaceChildren();
   if(!selected[index])return;
   focusPacket(index)
  };

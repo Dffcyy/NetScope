@@ -1,0 +1,31 @@
+#filters .tools{margin-bottom:10px}
+#filters label{margin:0;gap:6px;cursor:pointer}
+#auto{width:16px;accent-color:var(--mint)}
+#editor{position:relative;flex:1 1 320px;min-width:0}
+#query{width:100%;font:13px/1.5 Consolas,monospace;color:#a6f1dc}
+#query[aria-invalid=true]{border-color:#ff8792;outline-color:#ff8792}
+#suggest,#filterMenu{position:absolute;z-index:90;max-height:min(65vh,420px);overflow:auto;background:#18222f;padding:6px;border:1px solid #3b5068;border-radius:9px;box-shadow:0 12px 30px #0007}
+#filterMenu{position:fixed;width:min(320px,95vw);font:13px 'Segoe UI',sans-serif}
+#filterMenu select{width:100%;color:var(--mint);margin-bottom:5px}
+#suggest{min-width:200px;font:13px Consolas,monospace}
+#suggest button,#filterMenu button{display:flex;width:100%;justify-content:start;background:none;border-color:transparent}
+#suggest button:hover,#filterMenu button:hover{background:#263548}
+#builder,#shelf{font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:12px;overflow:auto}
+#feedback{font-size:13px;padding:0 0 9px;overflow-wrap:anywhere;white-space:pre-wrap}
+.qline,#chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.qline{margin:6px 0}
+.qgroup .qgroup{border-left:2px solid #476480;padding-left:12px;flex:auto;min-width:190px}
+.qline input{flex:1 1 130px;min-width:0;font:13px Consolas,monospace}
+#chips button,#shelf button{overflow:hidden;display:block;text-overflow:ellipsis;max-width:min(460px,86vw)}
+#chips button,[aria-pressed=true],#build[aria-expanded=true]{background:#153231;color:#82efd9;border-color:#285a55}
+#chips button{font:12px Consolas,monospace;min-height:28px}
+#shelf>input{margin-right:8px}
+#summary{display:flex;align-items:center}
+@media(max-width:720px){#editor{order:-1;flex-basis:100%}#filters .tools{gap:5px}#filters button,#filters select{padding:0 7px}}
+#syntax,#query{font:13px/32px Consolas,monospace;white-space:pre;height:34px;padding:0 12px}
+#syntax{position:absolute;inset:0;border:1px solid transparent;pointer-events:none;overflow:hidden;color:#f6cb90;background:#111720;border-radius:7px}
+#editor #query{position:relative;background:transparent;color:transparent;caret-color:#fff}
+#query::placeholder{color:#90a0b7}
+#query::selection{background:#355785;color:#fff}
+.qfield{color:#82efd9}.qop{color:#bcabff}
+@media(forced-colors:active){#syntax{display:none}#editor #query{color:CanvasText}}

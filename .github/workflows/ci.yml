@@ -52,4 +52,4 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked --workspace
       - name: Test packet inspector
-        run: node --test crates/core/tests/inspector.test.cjs
+        run: node --test crates/core/tests/inspector.test.cjs crates/core/tests/filters.test.cjs

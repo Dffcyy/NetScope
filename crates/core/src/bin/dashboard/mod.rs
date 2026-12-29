@@ -1,3 +1,4 @@
+mod filter;
 use netscope_core::{packet::decode, pcap};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
@@ -87,6 +88,14 @@ fn api(req: &mut Request, db: &Connection) -> io::Result<String> {
                 .map_err(Error::other)?;
             Ok(json!(true).to_string())
         }
+        (&Method::Get, "/fields") => Ok(filter::fields()),
+        (&Method::Post, "/filter")
+            if req
+                .body_length()
+                .is_some_and(|n| n as u64 <= MAX_BYTES + 8192) =>
+        {
+            filter::run(req.as_reader())
+        }
         (&Method::Post, "/capture") => {
             if req.body_length().is_none_or(|n| n as u64 > MAX_BYTES) {
                 return Err(Error::other("Откройте PCAP до 128 МиБ"));
@@ -126,6 +135,8 @@ pub fn serve(no_open: bool) -> io::Result<()> {
                 200,
                 "text/html",
                 PAGE.replace("/*INSPECTOR*/", include_str!("inspector.js"))
+                    .replace("/*FILTERS*/", include_str!("filters.js"))
+                    .replace("/*FILTER_STYLE*/", include_str!("filters.css"))
                     .replace("/*DETAIL_STYLE*/", include_str!("inspector.css")),
             )
         } else {
