@@ -39,6 +39,9 @@ fn analyze(input: impl Read) -> io::Result<String> {
                 dp,
                 f.original,
                 f.data.len(),
+                f.data_offset,
+                f.time.subsec_nanos(),
+                f.time.as_secs(),
             ),
         )?;
         n += 1;
@@ -119,7 +122,12 @@ pub fn serve(no_open: bool) -> io::Result<()> {
             continue;
         }
         let (code, mime, body) = if page {
-            (200, "text/html", PAGE.to_owned())
+            (
+                200,
+                "text/html",
+                PAGE.replace("/*INSPECTOR*/", include_str!("inspector.js"))
+                    .replace("/*DETAIL_STYLE*/", include_str!("inspector.css")),
+            )
         } else {
             match api(&mut req, &db) {
                 Ok(s) => (200, "application/json", s),
@@ -144,6 +152,9 @@ mod tests {
             serde_json::from_str(&analyze(netscope_core::demo::capture().as_slice()).unwrap())
                 .unwrap();
         assert_eq!(rows.len(), 100);
+        assert_eq!(rows[0][8], 40);
+        assert_eq!(rows[41][8], 40 + 40 * 116 + 1016);
+        assert_eq!(rows[41][9], 100_000_000);
         assert_eq!(rows[40][1], "TCP");
         assert_eq!(rows[40][5], 8080);
         assert_eq!(rows[40][6], 1000);

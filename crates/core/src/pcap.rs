@@ -3,6 +3,7 @@ use std::time::Duration;
 
 pub struct Frame<'a> {
     pub number: u64,
+    pub data_offset: u64,
     pub time: Duration,
     pub original: u32,
     pub data: &'a [u8],
@@ -90,6 +91,7 @@ pub fn read(
         input.read_exact(&mut buffer).map_err(context)?;
         visit(Frame {
             number,
+            data_offset: offset + 16,
             time: Duration::new(seconds.into(), fraction * scale),
             original,
             data: &buffer,
