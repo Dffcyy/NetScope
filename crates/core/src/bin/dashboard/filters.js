@@ -5,17 +5,6 @@ const activeScopes=()=>['global',listing?'packets':'overview'];
 const scopeKey=()=>$('scope').value==='global'?'global':activeScopes()[1];
 const localQuery=m=>m.query||(m.proto?'protocol == '+m.proto:'');
 const labels={global:'Все',packets:'Пакеты',overview:'Обзор'};
-function demoPcap(data){
- const bytes=new Uint8Array(24+data.reduce((n,r)=>n+16+r[7],0)),v=new DataView(bytes.buffer);
- const put=(i,x)=>v.setUint32(i,x,true);
- put(0,0xa1b23c4d);put(4,0x40002);put(16,65535);put(20,1);
- let i=24;
- for(const r of data){
-  put(i,Math.floor(r[0]));put(i+4,Math.floor((r[0]%1)*1e9));put(i+8,r[7]);put(i+12,r[6]);
-  bytes.set(sampleFrame(r),i+16);i+=16+r[7]
- }
- return new Blob([bytes])
-}
 function resetSource(){
  generation++;cache.clear();sourceBlob=captureFile;
  for(const k of Object.keys(applied))delete applied[k];
@@ -25,7 +14,7 @@ async function evaluateQuery(q){
  if(cache.get(q)?.error)cache.delete(q);
  if(cache.has(q))return cache.get(q);
  const epoch=generation;
- sourceBlob??=demoPcap(rows);
+ if(!sourceBlob)throw Error("Откройте запись");
  const data=sourceBlob,header=JSON.stringify(q)+'\n';
  const promise=(async()=>{
   if(data.size>8*1024*1024)await request('/filter',header);
@@ -146,6 +135,11 @@ function setTree(t){
  if(!$('builder').hidden)drawBuilder()
 }
 const fieldNames={
+ 'frame.protocol':'Протокол в таблице','dns.id':'DNS · ID транзакции','dns.response':'DNS · ответ','dns.opcode':'DNS · операция','dns.rcode':'DNS · код ответа','dns.query':'DNS · запрошенное имя','dns.questions':'DNS · число вопросов','dns.answers':'DNS · число ответов','dns.qtype':'DNS · код типа запроса','dns.qtype_name':'DNS · тип запроса','dns.name':'DNS · имя записи','dns.type':'DNS · тип записи','dns.ttl':'DNS · TTL, с','dns.a':'DNS · адрес IPv4','dns.aaaa':'DNS · адрес IPv6',
+ 'http.method':'HTTP · метод','http.uri':'HTTP · URI','http.version':'HTTP · версия','http.status':'HTTP · код ответа','http.host':'HTTP · узел','http.content_type':'HTTP · тип содержимого','http.content_length':'HTTP · длина тела','http.user_agent':'HTTP · User-Agent',
+ 'tls.sni':'TLS · имя сервера (SNI)','tls.version':'TLS · версия в Hello','tls.cipher':'TLS · набор шифров','tls.alpn':'TLS · ALPN','tls.record.type':'TLS · тип записи','tls.record.version':'TLS · версия записи','tls.record.length':'TLS · длина записи','tls.handshake.type':'TLS · тип рукопожатия',
+ 'dhcp.hostname':'DHCP · имя узла','dhcp.yiaddr':'DHCP · адрес клиента','dhcp.type':'DHCP · тип сообщения','dhcp.server':'DHCP · сервер','ntp.mode':'NTP · режим','ssh.banner':'SSH · идентификатор','quic.version':'QUIC · версия',
+ 'ip.flags.df':'IPv4 · флаг DF','ip.flags.mf':'IPv4 · флаг MF',
  protocol:'Протокол',port:'Любой порт',srcport:'Порт источника',dstport:'Порт назначения',
  'frame.number':'Номер кадра','frame.len':'Размер кадра, Б','frame.cap_len':'Сохранено, Б','frame.time':'Время Unix, с','frame.truncated':'Кадр усечён',
  'ip.src':'IP источника','ip.dst':'IP назначения','ip.addr':'Любой IP','ip.version':'Версия IP','ip.ttl':'TTL','ip.proto':'Протокол IP','ip.len':'Размер пакета, Б','ip.id':'Идентификатор','ip.hdr_len':'Заголовок, Б','ip.frag_offset':'Смещение фрагмента',
@@ -158,8 +152,9 @@ const fieldNames={
 const opNames={'==':'равно','!=':'не равно','>':'больше','<':'меньше','>=':'не меньше','<=':'не больше',in:'в списке / сети',between:'в диапазоне',exists:'присутствует',contains:'содержит',matches:'по регулярному выражению'};
 function fieldTitle(f){
  const [prefix,key,flag]=f.split('.');
+ if(fieldNames[f])return fieldNames[f];
  if(flag)return prefix.toUpperCase()+' · флаг '+flag.toUpperCase();
- if(!key)return fieldNames[f]||prefix.toUpperCase();
+ if(!key)return prefix.toUpperCase();
  return fieldNames[f]||prefix.toUpperCase()+' · '+(fieldNames[key]||{src:'Источник',dst:'Назначение',addr:'Любой адрес'}[key]||key)
 }
 function drawBuilder(){
@@ -358,6 +353,7 @@ function library(){
   root.append(line)
  }
  if(Object.keys(saved).length)section('Избранное',saved,true);
+ section('Анализ протоколов',{'DNS':'dns','HTTP':'http','TLS · SNI':'exists tls.sni','DHCP':'dhcp','SSH':'ssh','QUIC':'quic'});
  section('Примеры',{'TCP · начало соединения':'tcp.flags.syn == 1 && tcp.flags.ack == 0','Крупные кадры':'frame.len > 1000','Порты 80 и 443':'tcp.port in [80, 443]','Усечённые':'frame.truncated == 1','Текст демо':'payload contains "NetScope"'});
  const remember=document.createElement('label'),check=document.createElement('input');
  remember.className='qline';check.type='checkbox';check.checked=!!state.keepHistory;
@@ -370,6 +366,7 @@ function library(){
 }
 async function initFilters(){
  groups=(await request('/fields')).map(g=>g.split(' '));fields=groups.flat();
+ for(const name of groups[3])if(!protocols.includes(name.toUpperCase()))protocols.push(name.toUpperCase());
  $('fields').replaceChildren(...fields.map(f=>new Option(f,f)));
  if(state.keepHistory&&Array.isArray(state.history))recent.push(...state.history.filter(q=>typeof q==='string').slice(0,12));
  $('auto').checked=state.auto!==false;
@@ -445,21 +442,9 @@ function inspectMenu(e,l,j,b,r){
  const type=name.startsWith('ethernet')?'eth':name.includes('vlan')?'vlan':name;
  const choices=[];
  const add=(key,value)=>choices.push([key,key+' == '+value,String(value)]);
- if(f&&f.value!=='Неполное поле'){
-  const prefix=type==='ipv4'?'ip':type==='icmpv6'?'icmp':type;
-  const suffix={'MAC отправителя':'src','MAC получателя':'dst','IP отправителя':'src','IP получателя':'dst','Источник':'src','Назначение':'dst','Порт источника':'srcport','Порт назначения':'dstport','Номер последовательности':'seq','Подтверждение':'ack','Окно':'window','Длина UDP':'length','Тип':'type','Код':'code','Операция':'opcode','TTL':'ttl','Длина пакета':'len','Идентификатор':'id','Смещение фрагмента':'frag_offset','Длина заголовка':'hdr_len','Длина данных':'plen','Следующий заголовок':'next','Протокол':'proto','VLAN ID':'id','Приоритет':'priority','EtherType / длина':'type','Лимит переходов':'hlim'}[field];
-  const key=prefix+'.'+suffix;
-  if(fields.includes(key)){
-   let value=f.value;
-   if(key==='arp.opcode')value=b[f.start]*256+b[f.start+1];
-   if(['ip.proto','ipv6.next'].includes(key))value=b[f.start];
-   add(key,String(value).replace(' Б',''))
-  }
-  if(field==='Флаги'&&type==='tcp'){
-   add('tcp.flags',b[f.start]);
-   ['fin','syn','rst','psh','ack','urg','ece','cwr'].forEach((flag,i)=>add('tcp.flags.'+flag,(b[f.start]>>i)&1))
-  }
-  if(field==='Флаги'&&type==='ipv4'){add('ip.flags.df',(b[f.start]>>6)&1);add('ip.flags.mf',(b[f.start]>>5)&1)}
+ if(f&&fields.includes(field)){
+  const value=groups[2].includes(field)?JSON.stringify(f.value):f.value;
+  choices.push([field,field+' == '+value,f.value])
  }
  if(groups[3].includes(type))choices.push(['Слой','exists '+type,type]);
  if(name==='полезная нагрузка'||name==='данные icmp'){
@@ -474,7 +459,7 @@ if(typeof document!=='undefined'){
   const target=e.target.closest('[data-record], [data-proto], [data-ip]');if(!target)return;
   const tr=target.closest('[data-record]'),r=tr?rows[+tr.dataset.record-1]:null;
   const choices=[],add=(k,v)=>choices.push([k,k+' == '+v,String(v)]);
-  if(target.dataset.proto)add('protocol',target.dataset.proto);
+  if(target.dataset.proto)add(target.closest('tr[data-record]:not([data-frame])')?'protocol':'frame.protocol',target.dataset.proto);
   if(target.dataset.ip){
    const ip=target.dataset.ip;add('ip.addr',ip);
    if(r){
@@ -490,11 +475,12 @@ if(typeof document!=='undefined'){
     if(col===6)add('frame.len',r[6]);
     add('frame.number',r.id)
    }
-   if(!target.dataset.proto)add('protocol',r[1])
+   if(!target.dataset.proto)add('protocol',r[1]);
+   if(r[11]&&!target.dataset.proto)add('frame.protocol',r[11])
   }
   menuFor(e,choices,r)
  });
  document.addEventListener('pointerdown',e=>{if(menu&&!menu.contains(e.target))menu.remove()});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu?.isConnected){menu.remove();e.preventDefault()}},true)
 }
-if(typeof module!=='undefined')module.exports={printNode,flowQuery,demoPcap,conditionCount,fieldSuggestions};
+if(typeof module!=='undefined')module.exports={printNode,flowQuery,conditionCount,fieldSuggestions};

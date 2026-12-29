@@ -1,5 +1,5 @@
 mod filter;
-use netscope_core::{packet::decode, pcap};
+use netscope_core::{packet::decode, pcap, protocols};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::{
@@ -43,6 +43,9 @@ fn analyze(input: impl Read) -> io::Result<String> {
                 f.data_offset,
                 f.time.subsec_nanos(),
                 f.time.as_secs(),
+                protocols::decode(f.data)
+                    .first()
+                    .map(|layer| layer.name.to_ascii_uppercase()),
             ),
         )?;
         n += 1;
@@ -89,6 +92,11 @@ fn api(req: &mut Request, db: &Connection) -> io::Result<String> {
             Ok(json!(true).to_string())
         }
         (&Method::Get, "/fields") => Ok(filter::fields()),
+        (&Method::Post, "/inspect") if req.body_length().is_some_and(|n| n <= 1024 * 1024) => {
+            let mut data = Vec::new();
+            req.as_reader().take(1024 * 1024).read_to_end(&mut data)?;
+            Ok(serde_json::to_string(&protocols::inspect(&data))?)
+        }
         (&Method::Post, "/filter")
             if req
                 .body_length()
@@ -128,6 +136,15 @@ pub fn serve(no_open: bool) -> io::Result<()> {
             || header("Origin").is_some_and(|s| s != url)
         {
             let _ = req.respond(Response::empty(403));
+            continue;
+        }
+        if req.method() == &Method::Get && req.url() == "/demo.pcap" {
+            let response = Response::from_data(netscope_core::demo::dashboard())
+                .with_header(
+                    Header::from_bytes("Content-Type", "application/vnd.tcpdump.pcap").unwrap(),
+                )
+                .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+            let _ = req.respond(response);
             continue;
         }
         let (code, mime, body) = if page {

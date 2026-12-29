@@ -1,5 +1,5 @@
 mod dashboard;
-use netscope_core::{demo, packet::decode, pcap};
+use netscope_core::{demo, packet::decode, pcap, protocols};
 use std::{
     collections::BTreeMap,
     env,
@@ -11,7 +11,8 @@ use std::{
 
 const HELP: &str = "NetScope · анализ Ethernet PCAP
 netscope --gui
-netscope <файл.pcap | --demo> [--protocol TCP|UDP|ICMP|ICMPV6|ARP|OTHER|FRAGMENT|UNPARSED] [--ip IP] [--port N] [--limit N]
+netscope <файл.pcap | --demo> [--protocol ИМЯ] [--ip IP] [--port N] [--limit N]
+Базовые категории — TCP UDP ICMP ICMPV6 ARP OTHER FRAGMENT UNPARSED
 --limit ограничивает число строк, статистика учитывает всю выборку.";
 
 fn run() -> io::Result<()> {
@@ -22,7 +23,11 @@ fn run() -> io::Result<()> {
     }
     let mut out = io::BufWriter::new(io::stdout().lock());
     if source == "--help" || source == "-h" {
-        return writeln!(out, "{HELP}");
+        return writeln!(
+            out,
+            "{HELP}\nДополнительные протоколы — {}",
+            protocols::LAYERS
+        );
     }
     let (mut protocol, mut ip, mut port, mut limit) = (None, None, None, 12u64);
     while let Some(flag) = args.next() {
@@ -34,7 +39,10 @@ fn run() -> io::Result<()> {
                 if !matches!(
                     name.as_str(),
                     "TCP" | "UDP" | "ICMP" | "ICMPV6" | "ARP" | "OTHER" | "FRAGMENT" | "UNPARSED"
-                ) {
+                ) && !protocols::LAYERS
+                    .split_whitespace()
+                    .any(|p| name.eq_ignore_ascii_case(p))
+                {
                     return Err(invalid());
                 }
                 protocol = Some(name)
@@ -62,8 +70,13 @@ fn run() -> io::Result<()> {
     pcap::read(input, |frame| {
         total += 1;
         let p = decode(frame.data);
-        if protocol.as_deref().is_some_and(|s| s != p.protocol)
-            || ip.is_some_and(|x| !p.addresses.is_some_and(|(a, b)| a == x || b == x))
+        let apps = protocols::decode(frame.data);
+        let label = apps
+            .first()
+            .map_or_else(|| p.protocol.to_owned(), |l| l.name.to_ascii_uppercase());
+        if protocol.as_deref().is_some_and(|s| {
+            s != p.protocol && !apps.iter().any(|l| l.matches(&s.to_ascii_lowercase()))
+        }) || ip.is_some_and(|x| !p.addresses.is_some_and(|(a, b)| a == x || b == x))
             || port.is_some_and(|x| !p.ports.is_some_and(|(a, b)| a == x || b == x))
         {
             return Ok(());
@@ -73,7 +86,7 @@ fn run() -> io::Result<()> {
         bytes += size;
         let cut = frame.data.len() < frame.original as usize;
         truncated += u64::from(cut);
-        let entry = stats.entry(p.protocol).or_insert((0u64, 0u64));
+        let entry = stats.entry(label.clone()).or_insert((0u64, 0u64));
         entry.0 += 1;
         entry.1 += size;
         let sec = frame.time.as_secs();
@@ -93,7 +106,7 @@ fn run() -> io::Result<()> {
                 "{:>5}  {sec:>10}.{:09}  {:<10}  {:>7}/{:<7}    {path}{}",
                 frame.number,
                 frame.time.subsec_nanos(),
-                p.protocol,
+                label,
                 frame.data.len(),
                 frame.original,
                 if cut { " [усечён]" } else { "" }

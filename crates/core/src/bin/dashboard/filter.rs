@@ -1,6 +1,8 @@
 use super::{MAX_BYTES, MAX_FRAMES, decode, pcap};
+use netscope_core::protocols;
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
+use std::cell::OnceCell;
 use std::{
     io::{self, BufRead, BufReader, Error, Read},
     net::IpAddr,
@@ -11,11 +13,19 @@ const NUM: &str = "frame.number frame.len frame.cap_len frame.time frame.truncat
 const IPS: &str = "ip.addr ip.src ip.dst ipv6.src ipv6.dst ipv6.addr arp.src arp.dst";
 const TEXT: &str = "protocol eth.src eth.dst eth.addr payload payload.hex";
 const LAYERS: &str = "eth vlan ip ipv4 ipv6 tcp udp arp icmp icmpv6";
+static CATALOG: LazyLock<[String; 4]> = LazyLock::new(|| {
+    [
+        format!("{NUM} {}", protocols::NUM),
+        format!("{IPS} {}", protocols::IPS),
+        format!("{TEXT} {}", protocols::TEXT),
+        format!("{LAYERS} {}", protocols::LAYERS),
+    ]
+});
 fn has(list: &str, s: &str) -> bool {
     list.split_whitespace().any(|a| a == s)
 }
 pub fn fields() -> String {
-    json!([NUM, IPS, TEXT, LAYERS]).to_string()
+    json!(*CATALOG).to_string()
 }
 
 enum Test {
@@ -60,17 +70,17 @@ fn network(s: &str) -> Result<Predicate> {
     }))
 }
 fn predicate(f: &str, op: &str, values: Vec<String>) -> Result<Predicate> {
-    let numeric = has(NUM, f);
-    let ip = has(IPS, f);
+    let numeric = has(&CATALOG[0], f);
+    let ip = has(&CATALOG[1], f);
     if op == "exists" {
         return Ok(Box::new(|_| true));
     }
-    if has(LAYERS, f) {
+    if has(&CATALOG[3], f) {
         return Err("Для слоя используйте exists".into());
     }
     let first = &values[0];
     match op {
-        "matches" | "contains" if has(TEXT, f) => {
+        "matches" | "contains" if has(&CATALOG[2], f) => {
             if op == "matches" {
                 let re = RegexBuilder::new(first)
                     .size_limit(1024 * 1024)
@@ -200,11 +210,11 @@ impl<'a> Parser<'a> {
         let exists = self.eat("exists");
         let field_pos = self.i;
         let f = self.pop()?.to_ascii_lowercase();
-        if ![NUM, IPS, TEXT, LAYERS].iter().any(|s| has(s, &f)) {
+        if !CATALOG.iter().any(|s| has(s, &f)) {
             self.i = field_pos;
             return Err(format!("Неизвестное поле «{f}»"));
         }
-        let op = if exists || has(LAYERS, &f) {
+        let op = if exists || has(&CATALOG[3], &f) {
             "exists".to_string()
         } else {
             self.pop()?.to_ascii_lowercase()
@@ -306,6 +316,7 @@ fn compile(q: &str) -> Result<Node> {
 
 use etherparse::{NetSlice, SlicedPacket, TransportSlice};
 struct Record<'a> {
+    layers: OnceCell<Vec<protocols::Layer>>,
     frame: &'a pcap::Frame<'a>,
     packet: netscope_core::packet::Packet,
     slices: Option<SlicedPacket<'a>>,
@@ -349,13 +360,48 @@ impl Record<'_> {
             "frame.cap_len" => return num(b.len() as u64),
             "frame.time" => return Some(p(&f.time.as_secs_f64().to_string())),
             "frame.truncated" => return num((b.len() < f.original as usize) as u64),
-            "protocol" => return Some(p(packet.protocol)),
+            "protocol" if p(packet.protocol) => return Some(true),
             "eth" if b.len() >= 14 => return Some(p("1")),
             "eth.type" => return num(word(12)?),
             "eth.src" => return Some(p(&hex(b.get(6..12)?, ":"))),
             "eth.dst" => return Some(p(&hex(b.get(..6)?, ":"))),
             "eth.addr" => return Some(p(&hex(b.get(..6)?, ":")) || p(&hex(b.get(6..12)?, ":"))),
             _ => {}
+        }
+        if k == "frame.protocol"
+            || k == "protocol"
+            || !matches!(
+                k.split('.').next()?,
+                "eth"
+                    | "vlan"
+                    | "arp"
+                    | "ip"
+                    | "ipv4"
+                    | "ipv6"
+                    | "tcp"
+                    | "udp"
+                    | "icmp"
+                    | "icmpv6"
+                    | "payload"
+                    | "port"
+                    | "srcport"
+                    | "dstport"
+            )
+        {
+            let layers = self.layers.get_or_init(|| protocols::decode(b));
+            if k == "frame.protocol" || k == "protocol" {
+                return Some(
+                    layers
+                        .first()
+                        .map_or_else(|| p(packet.protocol), |l| p(&l.name.to_ascii_uppercase())),
+                );
+            }
+            return Some(layers.iter().any(|l| {
+                (l.matches(k) && p("1"))
+                    || l.fields
+                        .iter()
+                        .any(|field| field.name == k && p(&field.value))
+            }));
         }
         if k.starts_with("vlan") || k.starts_with("arp") {
             let mut i = 14;
@@ -524,6 +570,7 @@ pub fn run(reader: impl Read) -> io::Result<String> {
                 return Err(Error::other("Превышен лимит кадров"));
             }
             let r = Record {
+                layers: OnceCell::new(),
                 frame: &f,
                 packet: decode(f.data),
                 slices: SlicedPacket::from_ethernet(f.data).ok(),
@@ -541,10 +588,40 @@ pub fn run(reader: impl Read) -> io::Result<String> {
 mod tests {
     use super::*;
     fn ids(q: &str) -> Vec<u64> {
+        matching(q, &netscope_core::demo::capture())
+    }
+    fn matching(q: &str, data: &[u8]) -> Vec<u64> {
         let mut buf = format!("{}\n", json!(q)).into_bytes();
-        buf.extend(netscope_core::demo::capture());
+        buf.extend(data);
         let result: Value = serde_json::from_str(&run(buf.as_slice()).unwrap()).unwrap();
         serde_json::from_value(result["ids"].clone()).unwrap()
+    }
+    #[test]
+    fn dashboard_filters_preserve_transport_and_match_inspector() {
+        let data = netscope_core::demo::dashboard();
+        let get = |q: &str| matching(q, &data);
+        for (name, expr) in [
+            (
+                "dns",
+                r#"udp && dns.query == "example.org" && dns.rcode == 0"#,
+            ),
+            (
+                "http",
+                r#"tcp && (http.status == 200 || http.method == "GET")"#,
+            ),
+            (
+                "tls",
+                r#"tcp && tls.sni contains "example" && tls.version == "1.3""#,
+            ),
+        ] {
+            let frames = get(name);
+            assert!(!frames.is_empty(), "{name}");
+            assert_eq!(frames, get(expr));
+            assert_eq!(frames, get(&format!("frame.protocol == {name}")));
+        }
+        assert_eq!(get("protocol == TCP"), get("tcp"));
+        assert!(!get("dns.a in 192.0.2.0/24").is_empty());
+        assert!(get("dns && tcp").is_empty())
     }
     #[test]
     fn precedence_and_ranges() {
