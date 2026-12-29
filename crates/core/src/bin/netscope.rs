@@ -1,3 +1,4 @@
+mod dashboard;
 use netscope_core::{demo, packet::decode, pcap};
 use std::{
     collections::BTreeMap,
@@ -9,12 +10,16 @@ use std::{
 };
 
 const HELP: &str = "NetScope · анализ Ethernet PCAP
+netscope --gui
 netscope <файл.pcap | --demo> [--protocol TCP|UDP|ICMP|ICMPV6|ARP|OTHER|FRAGMENT|UNPARSED] [--ip IP] [--port N] [--limit N]
 --limit ограничивает число строк, статистика учитывает всю выборку.";
 
 fn run() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let source = args.next().unwrap_or_else(|| "--help".into());
+    if source == "--gui" {
+        return dashboard::serve(args.next().as_deref() == Some("--no-open"));
+    }
     let mut out = io::BufWriter::new(io::stdout().lock());
     if source == "--help" || source == "-h" {
         return writeln!(out, "{HELP}");
