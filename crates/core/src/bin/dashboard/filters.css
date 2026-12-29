@@ -7,7 +7,10 @@
 #suggest,#filterMenu{position:absolute;z-index:90;max-height:min(65vh,420px);overflow:auto;background:#18222f;padding:6px;border:1px solid #3b5068;border-radius:9px;box-shadow:0 12px 30px #0007}
 #filterMenu{position:fixed;width:min(320px,95vw);font:13px 'Segoe UI',sans-serif}
 #filterMenu select{width:100%;color:var(--mint);margin-bottom:5px}
-#suggest{min-width:200px;font:13px Consolas,monospace}
+#suggest{top:calc(100% + 5px);left:0;width:100%;max-height:min(38vh,300px);font:13px Consolas,monospace;overscroll-behavior:contain;scrollbar-color:#506985 #18222f}
+#suggest small{margin-left:auto;font:12px "Segoe UI",sans-serif;text-align:right;white-space:normal}
+#suggest button[aria-selected=true]{background:#173c3d;color:#81f1dc;border-color:#33716c}
+#suggest button[aria-selected=true] small{color:#bce1de}
 #suggest button,#filterMenu button{display:flex;width:100%;justify-content:start;background:none;border-color:transparent}
 #suggest button:hover,#filterMenu button:hover{background:#263548}
 #builder,#shelf{font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:12px;overflow:auto}

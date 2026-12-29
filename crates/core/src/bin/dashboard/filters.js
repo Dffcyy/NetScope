@@ -73,15 +73,14 @@ function feedback(msg='',error=false){
 function syncEditor(){
  revision++;clearTimeout(debounce);
  const current=applied[scopeKey()];
- $('query').value=current?.q||'';$('suggest').hidden=true;
+ $('query').value=current?.q||'';closeSuggestions();
  highlight();feedback();setTree(current?.tree)
 }
-function setQuery(q){$('query').value=q;submitQuery(true)}
+function setQuery(q){closeSuggestions();$('query').value=q;submitQuery(true)}
 async function submitQuery(apply,fromBuilder=false){
  highlight();
  clearTimeout(debounce);
  const id=++revision,q=$('query').value.trim(),key=scopeKey();
- $('suggest').hidden=true;
  try{
   if(q&&apply)feedback('Поиск…');
   const result=!q?null:apply?await evaluateQuery(q):await request('/filter',JSON.stringify(q)+'\n');
@@ -290,14 +289,52 @@ function highlight(){
  }
  line.scrollLeft=input.scrollLeft
 }
-function suggest(){
- const input=$('query'),prefix=input.value.slice(0,input.selectionStart),s=$('suggest');
+function fieldSuggestions(text,caret,available){
+ const prefix=text.slice(0,caret);
  const word=prefix.match(/[a-z][a-z0-9._]*$/i)?.[0]||'';
- const choices=fields.filter(f=>f.startsWith(word.toLowerCase())&&f!==word).slice(0,7);
- s.hidden=!word||!choices.length||prefix.split('"').length%2===0;
- s.replaceChildren(...choices.map(f=>button(f,()=>{
-  input.setRangeText(f+' ',prefix.length-word.length,prefix.length,'end');input.focus();s.hidden=true;editQuery()
- })))
+ const start=caret-word.length,before=prefix.slice(0,start);
+ // Only a field can follow a logical boundary. Never complete inside a quoted value.
+ if(!word||!/(?:^|&&|\|\||!|\(|\b(?:and|or|not|exists)\s+)\s*$/i.test(before))return null;
+ if(/"(?:\\.|[^"\\])*$/.test(before.replace(/"(?:\\.|[^"\\])*"/g,'')))return null;
+ const end=caret+text.slice(caret).match(/^[a-z0-9._]*/i)[0].length;
+ const key=word.toLowerCase(),choices=available.filter(f=>f.startsWith(key));
+ if(!choices.length||(choices.length===1&&choices[0]===key&&end===caret))return null;
+ return {start,end,choices,exact:choices.includes(key)}
+}
+let activeSuggestion=-1;
+function closeSuggestions(){
+ const input=$('query');
+ $('suggest').hidden=true;activeSuggestion=-1;
+ input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant')
+}
+function selectSuggestion(i){
+ const list=$('suggest'),items=list.children;
+ activeSuggestion=(i+items.length)%items.length;
+ for(const item of items)item.setAttribute('aria-selected',String(item===items[activeSuggestion]));
+ const current=items[activeSuggestion];
+ $('query').setAttribute('aria-activedescendant',current.id);
+ if(current.offsetTop<list.scrollTop)list.scrollTop=current.offsetTop;
+ else if(current.offsetTop+current.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=current.offsetTop+current.offsetHeight-list.clientHeight
+}
+function suggest(){
+ const input=$('query'),list=$('suggest');
+ closeSuggestions();
+ if(input.selectionStart!==input.selectionEnd)return;
+ const match=fieldSuggestions(input.value,input.selectionStart,fields);
+ if(!match)return;
+ const {start,end,choices,exact}=match;
+ list.replaceChildren(...choices.map((field,i)=>{
+  const item=button(field,()=>{
+   const space=end===input.value.length?' ':'';
+   input.setRangeText(field+space,start,end,'end');
+   input.focus();closeSuggestions();editQuery()
+  });
+  const title=document.createElement('small');title.textContent=fieldTitle(field);item.append(title);
+  item.id='suggestion-'+i;item.tabIndex=-1;item.setAttribute('role','option');item.setAttribute('aria-selected','false');
+  return item
+ }));
+ list.hidden=false;list.scrollTop=0;input.setAttribute('aria-expanded','true');
+ if(!exact)selectSuggestion(0)
 }
 async function preferences(changes){
  try{await persist({...state,...changes});if(!$('shelf').hidden)library()}catch(e){notice(e.message)}
@@ -340,10 +377,28 @@ async function initFilters(){
  $('scope').onchange=syncEditor;
  $('query').onscroll=()=>{$('syntax').scrollLeft=$('query').scrollLeft};
  $('query').oninput=()=>{suggest();editQuery()};
+ $('suggest').onmousedown=e=>e.preventDefault();
+ $('query').onblur=closeSuggestions;
+ $('query').onclick=suggest;
+ $('query').onkeyup=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))suggest()};
  $('query').onkeydown=e=>{
-  if(e.key==='Enter'){e.preventDefault();submitQuery(true)}
-  if(e.key==='Escape')$('suggest').hidden=true;
-  if(e.key==='Tab'&&!$('suggest').hidden){e.preventDefault();$('suggest').firstChild.click()}
+  if(e.isComposing)return;
+  const list=$('suggest');
+  if(list.hidden&&e.key==='ArrowDown'){
+   suggest();
+   if(!list.hidden){e.preventDefault();selectSuggestion(0);return}
+  }
+  if(!list.hidden){
+   if(e.key==='Escape'){e.preventDefault();closeSuggestions();return}
+   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault();
+    selectSuggestion(e.key==='ArrowDown'?activeSuggestion+1:activeSuggestion<0?-1:activeSuggestion-1);return
+   }
+   if((e.key==='Tab'&&!e.shiftKey)||(e.key==='Enter'&&activeSuggestion>=0)){
+    e.preventDefault();list.children[Math.max(0,activeSuggestion)].click();return
+   }
+  }
+  if(e.key==='Enter'){e.preventDefault();closeSuggestions();submitQuery(true)}
  };
  $('apply').onclick=()=>submitQuery(true);
  $('build').onclick=()=>{
@@ -352,7 +407,7 @@ async function initFilters(){
   if(!el.hidden){drawBuilder();submitQuery($('auto').checked)}
  };
  $('library').onclick=()=>{library();$('shelf').hidden=!$('shelf').hidden};
- document.addEventListener('pointerdown',e=>{if(!e.target.closest('#editor'))$('suggest').hidden=true})
+ document.addEventListener('pointerdown',e=>{if(!e.target.closest('#editor'))closeSuggestions()})
 }
 
 function flowQuery(r){
@@ -442,4 +497,4 @@ if(typeof document!=='undefined'){
  document.addEventListener('pointerdown',e=>{if(menu&&!menu.contains(e.target))menu.remove()});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu?.isConnected){menu.remove();e.preventDefault()}},true)
 }
-if(typeof module!=='undefined')module.exports={printNode,flowQuery,demoPcap,conditionCount};
+if(typeof module!=='undefined')module.exports={printNode,flowQuery,demoPcap,conditionCount,fieldSuggestions};

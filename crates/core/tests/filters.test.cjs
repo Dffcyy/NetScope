@@ -1,6 +1,19 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {printNode,flowQuery,demoPcap,conditionCount}=require('../src/bin/dashboard/filters.js');
+const {printNode,flowQuery,demoPcap,conditionCount,fieldSuggestions}=require('../src/bin/dashboard/filters.js');
+
+test('autocomplete keeps all matching fields and replaces only the current token',()=>{
+  const fields=['tcp','tcp.port','ip.src','ip.dst','tcp.flags.syn','tcp.flags.ack'];
+  const find=(text,caret=text.length)=>fieldSuggestions(text,caret,fields);
+  assert.deepEqual(find('udp || (TCP.').choices,fields.filter(f=>f.startsWith('tcp.')));
+  assert.deepEqual(find('ip.src == 1',3),{start:0,end:6,choices:['ip.src','ip.dst'],exact:false});
+  assert.equal(find('tcp').exact,true);
+  assert.equal(find('exists tcp.f').choices.length,2);
+  assert.equal(find('tcp AND NOT ip.d').choices[0],'ip.dst');
+  assert.equal(find('protocol == TC'),null);
+  assert.equal(find('payload contains "demo && tcp.f'),null);
+  assert.equal(find('tcp.port'),null);
+});
 const {sampleFrame}=require('../src/bin/dashboard/inspector.js');
 
 test('visual builder keeps nested boolean groups and quoted payloads',()=>{
