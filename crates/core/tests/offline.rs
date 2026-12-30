@@ -119,3 +119,69 @@ fn filters_apply_before_statistics_and_limit_only_affects_display() {
     assert_eq!(output.matches("192.0.2.10:50100 →").count(), 1);
     assert!(!output.contains("UDP"));
 }
+
+#[test]
+fn cli_accepts_dashboard_queries_and_combines_filters() {
+    for (expr, expected, protocol) in [
+        ("dns.a in 192.0.2.0/24 && dns.response == 1", 867, "UDP"),
+        (
+            r#"http.method == "GET" && http.host == "example.org""#,
+            897,
+            "HTTP",
+        ),
+        (r#"tcp && tls.sni == "example.org""#, 672, "TLS"),
+        ("exists tls.sni", 0, "UDP"),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_netscope"))
+            .args([
+                "--demo-dashboard",
+                "--filter",
+                expr,
+                "--protocol",
+                protocol,
+                "--limit",
+                "0",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            text.contains(&format!("Выбрано {expected} из 9234 ")),
+            "{expr}: {text}"
+        );
+    }
+}
+
+#[test]
+fn cli_validates_before_reading_the_file() {
+    let result = Command::new(env!("CARGO_BIN_EXE_netscope"))
+        .args(["not-a-real-capture.pcap", "--filter", "tls.invalid == 123"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("Неизвестное поле")
+    );
+    let fields = Command::new(env!("CARGO_BIN_EXE_netscope"))
+        .arg("--fields")
+        .output()
+        .unwrap();
+    assert!(fields.status.success());
+    let output = String::from_utf8(fields.stdout).unwrap();
+    for key in [
+        "tls.sni",
+        "dns.query",
+        "http.method",
+        "http.alt_svc",
+        "nbns.name",
+    ] {
+        assert!(output.split_whitespace().any(|f| f == key));
+    }
+}

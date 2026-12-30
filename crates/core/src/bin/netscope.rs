@@ -1,5 +1,9 @@
 mod dashboard;
-use netscope_core::{demo, packet::decode, pcap, protocols};
+use netscope_core::{
+    demo,
+    filter::{self, Filter, Record},
+    pcap, protocols,
+};
 use std::{
     collections::BTreeMap,
     env,
@@ -11,7 +15,10 @@ use std::{
 
 const HELP: &str = "NetScope · анализ Ethernet PCAP
 netscope --gui
-netscope <файл.pcap | --demo> [--protocol ИМЯ] [--ip IP] [--port N] [--limit N]
+netscope <файл.pcap | --demo | --demo-dashboard> [--filter ВЫРАЖЕНИЕ] [--protocol ИМЯ] [--ip IP] [--port N] [--limit N]
+netscope --fields
+--demo читает 100 учебных кадров, --demo-dashboard использует ту же запись, что графическая панель.
+--filter принимает выражение NetScope, например 'tcp && exists tls.sni'. Условия объединяются через И.
 Базовые категории — TCP UDP ICMP ICMPV6 ARP OTHER FRAGMENT UNPARSED
 --limit ограничивает число строк, статистика учитывает всю выборку.";
 
@@ -22,6 +29,15 @@ fn run() -> io::Result<()> {
         return dashboard::serve(args.next().as_deref() == Some("--no-open"));
     }
     let mut out = io::BufWriter::new(io::stdout().lock());
+    if source == "--fields" {
+        for (kind, fields) in ["Числа", "IP-адреса", "Текст", "Протоколы и слои"]
+            .iter()
+            .zip(filter::fields())
+        {
+            writeln!(out, "{kind}\n{fields}\n")?;
+        }
+        return out.flush();
+    }
     if source == "--help" || source == "-h" {
         return writeln!(
             out,
@@ -30,10 +46,12 @@ fn run() -> io::Result<()> {
         );
     }
     let (mut protocol, mut ip, mut port, mut limit) = (None, None, None, 12u64);
+    let mut filters = Vec::new();
     while let Some(flag) = args.next() {
         let invalid = || io::Error::other(format!("Проверьте параметр {flag}. См. --help"));
         let value = args.next().ok_or_else(invalid)?;
         match flag.as_str() {
+            "--filter" => filters.push(Filter::parse(&value).map_err(io::Error::other)?),
             "--protocol" => {
                 let name = value.to_ascii_uppercase();
                 if !matches!(
@@ -45,7 +63,7 @@ fn run() -> io::Result<()> {
                 {
                     return Err(invalid());
                 }
-                protocol = Some(name)
+                protocol = Some(name.to_ascii_lowercase())
             }
             "--ip" => ip = Some(value.parse::<IpAddr>().map_err(|_| invalid())?),
             "--port" => port = Some(value.parse::<u16>().map_err(|_| invalid())?),
@@ -55,6 +73,8 @@ fn run() -> io::Result<()> {
     }
     let input: Box<dyn io::Read> = if source == "--demo" {
         Box::new(io::Cursor::new(demo::capture()))
+    } else if source == "--demo-dashboard" {
+        Box::new(io::Cursor::new(demo::dashboard()))
     } else {
         Box::new(BufReader::new(File::open(&source)?))
     };
@@ -69,18 +89,18 @@ fn run() -> io::Result<()> {
     }
     pcap::read(input, |frame| {
         total += 1;
-        let p = decode(frame.data);
-        let apps = protocols::decode(frame.data);
-        let label = apps
-            .first()
-            .map_or_else(|| p.protocol.to_owned(), |l| l.name.to_ascii_uppercase());
-        if protocol.as_deref().is_some_and(|s| {
-            s != p.protocol && !apps.iter().any(|l| l.matches(&s.to_ascii_lowercase()))
-        }) || ip.is_some_and(|x| !p.addresses.is_some_and(|(a, b)| a == x || b == x))
+        let record = Record::new(&frame);
+        let p = record.packet();
+        if ip.is_some_and(|x| !p.addresses.is_some_and(|(a, b)| a == x || b == x))
             || port.is_some_and(|x| !p.ports.is_some_and(|(a, b)| a == x || b == x))
+            || protocol.as_deref().is_some_and(|s| {
+                !s.eq_ignore_ascii_case(p.protocol) && !record.layers().iter().any(|l| l.matches(s))
+            })
+            || !filters.iter().all(|expr| expr.matches(&record))
         {
             return Ok(());
         }
+        let label = record.label();
         let size = u64::from(frame.original);
         count += 1;
         bytes += size;

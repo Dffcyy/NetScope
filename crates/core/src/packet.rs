@@ -9,15 +9,20 @@ pub struct Packet {
 }
 
 pub fn decode(frame: &[u8]) -> Packet {
+    let slices = SlicedPacket::from_ethernet(frame).ok();
+    from_slices(slices.as_ref())
+}
+
+pub(crate) fn from_slices(slices: Option<&SlicedPacket<'_>>) -> Packet {
     let mut packet = Packet {
         protocol: "OTHER",
         ..Packet::default()
     };
-    let Ok(sliced) = SlicedPacket::from_ethernet(frame) else {
+    let Some(sliced) = slices else {
         packet.protocol = "UNPARSED";
         return packet;
     };
-    let (src, dst, fragmented) = match sliced.net {
+    let (src, dst, fragmented) = match sliced.net.as_ref() {
         Some(NetSlice::Ipv4(ip)) => (
             ip.header().source_addr().into(),
             ip.header().destination_addr().into(),
@@ -39,7 +44,7 @@ pub fn decode(frame: &[u8]) -> Packet {
         packet.protocol = "FRAGMENT";
         return packet;
     }
-    packet.protocol = match sliced.transport {
+    packet.protocol = match sliced.transport.as_ref() {
         Some(TransportSlice::Tcp(t)) => {
             packet.ports = Some((t.source_port(), t.destination_port()));
             "TCP"

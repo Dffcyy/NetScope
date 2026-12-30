@@ -81,6 +81,10 @@ pub fn decode(frame: &[u8]) -> Vec<Layer> {
     let Ok(s) = SlicedPacket::from_ethernet(frame) else {
         return vec![];
     };
+    from_slices(frame, &s)
+}
+
+pub(crate) fn from_slices(frame: &[u8], s: &SlicedPacket<'_>) -> Vec<Layer> {
     if let Some(ip) = s.net.as_ref().and_then(|n| n.ip_payload_ref()) {
         if ip.fragmented {
             return vec![];
@@ -109,7 +113,7 @@ pub fn decode(frame: &[u8]) -> Vec<Layer> {
             return vec![d];
         }
     }
-    let (bytes, ports, tcp) = match s.transport {
+    let (bytes, ports, tcp) = match s.transport.as_ref() {
         Some(TransportSlice::Tcp(t)) => {
             (t.payload(), [t.source_port(), t.destination_port()], true)
         }

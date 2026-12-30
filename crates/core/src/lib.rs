@@ -28,6 +28,7 @@ mod tests {
 }
 
 pub mod demo;
+pub mod filter;
 pub mod packet;
 pub mod pcap;
 pub mod protocols;

@@ -1,10 +1,12 @@
-mod filter;
-use netscope_core::{packet::decode, pcap, protocols};
+use netscope_core::{
+    filter::{self, Filter, Record},
+    pcap, protocols,
+};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{self, Error, Read},
+    io::{self, BufRead, BufReader, Error, Read},
     path::PathBuf,
 };
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -23,7 +25,8 @@ fn analyze(input: impl Read) -> io::Result<String> {
         if n > 0 {
             output.push(b',')
         }
-        let p = decode(f.data);
+        let record = Record::new(&f);
+        let p = record.packet();
         let (a, b) = p
             .addresses
             .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -43,9 +46,7 @@ fn analyze(input: impl Read) -> io::Result<String> {
                 f.data_offset,
                 f.time.subsec_nanos(),
                 f.time.as_secs(),
-                protocols::decode(f.data)
-                    .first()
-                    .map(|layer| layer.name.to_ascii_uppercase()),
+                record.application(),
             ),
         )?;
         n += 1;
@@ -53,6 +54,31 @@ fn analyze(input: impl Read) -> io::Result<String> {
     })?;
     output.push(b']');
     String::from_utf8(output).map_err(Error::other)
+}
+
+// A JSON line plus an optional PCAP. An omitted PCAP requests validation only.
+fn filter_capture(reader: impl Read) -> io::Result<String> {
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    (&mut reader).take(8193).read_line(&mut line)?;
+    if !line.ends_with('\n') || line.len() > 8192 {
+        return Err(Error::other("Слишком длинный запрос"));
+    }
+    let q: String = serde_json::from_str(&line)?;
+    let expr = Filter::parse(&q).map_err(Error::other)?;
+    let mut ids = Vec::new();
+    if !reader.fill_buf()?.is_empty() {
+        pcap::read(reader.take(MAX_BYTES), |f| {
+            if f.number > MAX_FRAMES as u64 {
+                return Err(Error::other("Превышен лимит кадров"));
+            }
+            if expr.matches(&Record::new(&f)) {
+                ids.push(f.number)
+            }
+            Ok(())
+        })?;
+    }
+    Ok(json!({"tree":expr.tree(),"ids":ids}).to_string())
 }
 
 fn database() -> io::Result<Connection> {
@@ -91,7 +117,7 @@ fn api(req: &mut Request, db: &Connection) -> io::Result<String> {
                 .map_err(Error::other)?;
             Ok(json!(true).to_string())
         }
-        (&Method::Get, "/fields") => Ok(filter::fields()),
+        (&Method::Get, "/fields") => Ok(serde_json::to_string(filter::fields())?),
         (&Method::Post, "/inspect") if req.body_length().is_some_and(|n| n <= 1024 * 1024) => {
             let mut data = Vec::new();
             req.as_reader().take(1024 * 1024).read_to_end(&mut data)?;
@@ -102,7 +128,7 @@ fn api(req: &mut Request, db: &Connection) -> io::Result<String> {
                 .body_length()
                 .is_some_and(|n| n as u64 <= MAX_BYTES + 8192) =>
         {
-            filter::run(req.as_reader())
+            filter_capture(req.as_reader())
         }
         (&Method::Post, "/capture") => {
             if req.body_length().is_none_or(|n| n as u64 > MAX_BYTES) {
@@ -174,6 +200,49 @@ pub fn serve(no_open: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_queries_and_inspector_use_the_same_pcap_bytes() {
+        let capture = netscope_core::demo::dashboard();
+        let rows: Vec<Value> = serde_json::from_str(&analyze(capture.as_slice()).unwrap()).unwrap();
+        assert_eq!(rows.len(), 9234);
+        for (expr, count, label) in [
+            ("dns.a in 192.0.2.0/24 && dns.response == 1", 867, "DNS"),
+            (
+                r#"http.method == "GET" && http.host == "example.org""#,
+                897,
+                "HTTP",
+            ),
+            (r#"tcp && tls.sni == "example.org""#, 672, "TLS"),
+        ] {
+            let header = format!("{}\n", json!(expr));
+            let request = header.as_bytes().chain(capture.as_slice());
+            let result: Value = serde_json::from_str(&filter_capture(request).unwrap()).unwrap();
+            let ids = result["ids"].as_array().unwrap();
+            assert_eq!(ids.len(), count);
+            for id in ids {
+                let r = &rows[id.as_u64().unwrap() as usize - 1];
+                assert_eq!(r[11], label);
+            }
+            let validation: Value =
+                serde_json::from_str(&filter_capture(header.as_bytes()).unwrap()).unwrap();
+            assert_eq!(validation["tree"], result["tree"]);
+            assert_eq!(validation["ids"], json!([]));
+        }
+        let tls = &rows[18];
+        let offset = tls[8].as_u64().unwrap() as usize;
+        let len = tls[7].as_u64().unwrap() as usize;
+        let bytes = &capture[offset..offset + len];
+        let layers = protocols::inspect(bytes);
+        let sni = layers
+            .iter()
+            .flat_map(|l| &l.fields)
+            .find(|f| f.name == "tls.sni")
+            .unwrap();
+        assert_eq!(&bytes[sni.start..sni.end], b"example.org");
+        assert_eq!(sni.value, "example.org");
+    }
+
     #[test]
     fn dashboard_rows_match_cli_capture() {
         let rows: Vec<Value> =

@@ -1,13 +1,9 @@
-use super::{MAX_BYTES, MAX_FRAMES, decode, pcap};
-use netscope_core::protocols;
+//! Packet expressions shared by the dashboard and the command-line reader.
+use crate::{packet, pcap, protocols};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
-use std::{
-    io::{self, BufRead, BufReader, Error, Read},
-    net::IpAddr,
-    sync::LazyLock,
-};
+use std::{net::IpAddr, sync::LazyLock};
 
 const NUM: &str = "frame.number frame.len frame.cap_len frame.time frame.truncated eth.type vlan.id vlan.priority ip.version ip.ttl ip.proto ip.len ip.id ip.hdr_len ip.flags.df ip.flags.mf ip.frag_offset ipv6.hlim ipv6.plen ipv6.next port srcport dstport tcp.port tcp.srcport tcp.dstport tcp.seq tcp.ack tcp.window tcp.flags tcp.flags.syn tcp.flags.ack tcp.flags.psh tcp.flags.fin tcp.flags.rst tcp.flags.urg tcp.flags.ece tcp.flags.cwr udp.port udp.srcport udp.dstport udp.length icmp.type icmp.code arp.opcode payload.len";
 const IPS: &str = "ip.addr ip.src ip.dst ipv6.src ipv6.dst ipv6.addr arp.src arp.dst";
@@ -24,10 +20,29 @@ static CATALOG: LazyLock<[String; 4]> = LazyLock::new(|| {
 fn has(list: &str, s: &str) -> bool {
     list.split_whitespace().any(|a| a == s)
 }
-pub fn fields() -> String {
-    json!(*CATALOG).to_string()
+pub fn fields() -> &'static [String; 4] {
+    &CATALOG
 }
 
+/// An expression is compiled once per query, including any regular expressions.
+pub struct Filter {
+    test: Test,
+    tree: Value,
+}
+impl Filter {
+    pub fn parse(query: &str) -> std::result::Result<Self, String> {
+        let (test, tree) = compile(query)?;
+        Ok(Self { test, tree })
+    }
+
+    pub fn matches(&self, record: &Record<'_>) -> bool {
+        self.test.matches(record)
+    }
+
+    pub fn tree(&self) -> &Value {
+        &self.tree
+    }
+}
 enum Test {
     Group(bool, Vec<Test>),
     Not(Box<Test>),
@@ -315,10 +330,11 @@ fn compile(q: &str) -> Result<Node> {
 }
 
 use etherparse::{NetSlice, SlicedPacket, TransportSlice};
-struct Record<'a> {
+/// Borrows the current frame and lazily decodes upper layers at most once.
+pub struct Record<'a> {
     layers: OnceCell<Vec<protocols::Layer>>,
     frame: &'a pcap::Frame<'a>,
-    packet: netscope_core::packet::Packet,
+    packet: packet::Packet,
     slices: Option<SlicedPacket<'a>>,
 }
 fn hex(data: &[u8], sep: &str) -> String {
@@ -347,7 +363,42 @@ impl Test {
         }
     }
 }
-impl Record<'_> {
+impl<'a> Record<'a> {
+    pub fn new(frame: &'a pcap::Frame<'a>) -> Self {
+        let slices = SlicedPacket::from_ethernet(frame.data).ok();
+        let packet = packet::from_slices(slices.as_ref());
+        Self {
+            frame,
+            packet,
+            slices,
+            layers: OnceCell::new(),
+        }
+    }
+
+    pub fn packet(&self) -> &packet::Packet {
+        &self.packet
+    }
+
+    pub fn layers(&self) -> &[protocols::Layer] {
+        self.layers.get_or_init(|| {
+            self.slices
+                .as_ref()
+                .map(|s| protocols::from_slices(self.frame.data, s))
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn application(&self) -> Option<String> {
+        self.layers()
+            .first()
+            .map(|layer| layer.name.to_ascii_uppercase())
+    }
+
+    pub fn label(&self) -> String {
+        self.application()
+            .unwrap_or_else(|| self.packet.protocol.to_owned())
+    }
+
     fn check(&self, k: &str, p: &Predicate) -> Option<bool> {
         let f = self.frame;
         let b = f.data;
@@ -388,15 +439,10 @@ impl Record<'_> {
                     | "dstport"
             )
         {
-            let layers = self.layers.get_or_init(|| protocols::decode(b));
             if k == "frame.protocol" || k == "protocol" {
-                return Some(
-                    layers
-                        .first()
-                        .map_or_else(|| p(packet.protocol), |l| p(&l.name.to_ascii_uppercase())),
-                );
+                return Some(p(&self.label()));
             }
-            return Some(layers.iter().any(|l| {
+            return Some(self.layers().iter().any(|l| {
                 (l.matches(k) && p("1"))
                     || l.fields
                         .iter()
@@ -554,51 +600,27 @@ impl Record<'_> {
     }
 }
 
-pub fn run(reader: impl Read) -> io::Result<String> {
-    let mut reader = BufReader::new(reader);
-    let mut line = String::new();
-    (&mut reader).take(8193).read_line(&mut line)?;
-    if !line.ends_with('\n') || line.len() > 8192 {
-        return Err(Error::other("Слишком длинный запрос"));
-    }
-    let q: String = serde_json::from_str(&line)?;
-    let (test, node) = compile(&q).map_err(Error::other)?;
-    let mut ids = Vec::new();
-    if !reader.fill_buf()?.is_empty() {
-        pcap::read(reader.take(MAX_BYTES), |f| {
-            if f.number > MAX_FRAMES as u64 {
-                return Err(Error::other("Превышен лимит кадров"));
-            }
-            let r = Record {
-                layers: OnceCell::new(),
-                frame: &f,
-                packet: decode(f.data),
-                slices: SlicedPacket::from_ethernet(f.data).ok(),
-            };
-            if test.matches(&r) {
-                ids.push(f.number)
-            }
-            Ok(())
-        })?;
-    }
-    Ok(json!({"tree":node,"ids":ids}).to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     fn ids(q: &str) -> Vec<u64> {
-        matching(q, &netscope_core::demo::capture())
+        matching(q, &crate::demo::capture())
     }
     fn matching(q: &str, data: &[u8]) -> Vec<u64> {
-        let mut buf = format!("{}\n", json!(q)).into_bytes();
-        buf.extend(data);
-        let result: Value = serde_json::from_str(&run(buf.as_slice()).unwrap()).unwrap();
-        serde_json::from_value(result["ids"].clone()).unwrap()
+        let expr = Filter::parse(q).unwrap();
+        let mut ids = Vec::new();
+        pcap::read(data, |frame| {
+            if expr.matches(&Record::new(&frame)) {
+                ids.push(frame.number)
+            }
+            Ok(())
+        })
+        .unwrap();
+        ids
     }
     #[test]
     fn dashboard_filters_preserve_transport_and_match_inspector() {
-        let data = netscope_core::demo::dashboard();
+        let data = crate::demo::dashboard();
         let get = |q: &str| matching(q, &data);
         for (name, expr) in [
             (
